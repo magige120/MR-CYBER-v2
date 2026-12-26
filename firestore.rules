@@ -1,0 +1,184 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function isValidTodo(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 1000)) &&
+        data.priority is int && data.priority >= 0 && data.priority <= 2 &&
+        data.done is bool &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidCalendarEvent(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+        data.dateTimeLabel is string && data.dateTimeLabel.size() >= 1 && data.dateTimeLabel.size() <= 120 &&
+        (!('location' in data) || (data.location is string && data.location.size() <= 200)) &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 1000)) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidNote(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+        data.content is string && data.content.size() <= 5000 &&
+        data.tag is string && data.tag.size() >= 1 && data.tag.size() <= 60 &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidMemoryFact(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.fact is string && data.fact.size() >= 1 && data.fact.size() <= 500 &&
+        data.category is string && data.category.size() >= 1 && data.category.size() <= 60 &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidTaskHistory(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.prompt is string && data.prompt.size() >= 1 && data.prompt.size() <= 1000 &&
+        data.mode is string && data.mode in ['AGENT', 'CHAT', 'JARVIS'] &&
+        data.status is string && data.status in ['RUNNING', 'PAUSED', 'COMPLETED', 'FAILED', 'CANCELLED'] &&
+        data.stepCount is int && data.stepCount >= 0 && data.stepCount <= 100 &&
+        data.logs is list && data.logs.size() <= 60 &&
+        (data.logs.size() == 0 || data.logs[0] is string) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidHermesProfile(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.soulMd is string && data.soulMd.size() <= 10000 &&
+        data.userMd is string && data.userMd.size() <= 10000 &&
+        data.agentMd is string && data.agentMd.size() <= 10000 &&
+        data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 80 &&
+        data.archetype is string && data.archetype.size() >= 1 && data.archetype.size() <= 40 &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    match /users/{userId}/todos/{todoId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(todoId);
+      allow create: if isOwner(userId) && isValidId(todoId) &&
+        incoming().keys().hasAll(['userId', 'title', 'priority', 'done', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['userId', 'title', 'notes', 'priority', 'done', 'createdAt', 'updatedAt']) &&
+        isValidTodo(incoming(), userId);
+      allow update: if isOwner(userId) && isValidId(todoId) &&
+        isValidTodo(incoming(), userId) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['title', 'notes', 'priority', 'done', 'updatedAt']);
+      allow delete: if isOwner(userId) && isValidId(todoId);
+    }
+
+    match /users/{userId}/calendar/{eventId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(eventId);
+      allow create: if isOwner(userId) && isValidId(eventId) &&
+        incoming().keys().hasAll(['userId', 'title', 'dateTimeLabel', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['userId', 'title', 'dateTimeLabel', 'location', 'notes', 'createdAt', 'updatedAt']) &&
+        isValidCalendarEvent(incoming(), userId);
+      allow update: if isOwner(userId) && isValidId(eventId) &&
+        isValidCalendarEvent(incoming(), userId) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['title', 'dateTimeLabel', 'location', 'notes', 'updatedAt']);
+      allow delete: if isOwner(userId) && isValidId(eventId);
+    }
+
+    match /users/{userId}/notes/{noteId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(noteId);
+      allow create: if isOwner(userId) && isValidId(noteId) &&
+        incoming().keys().hasAll(['userId', 'title', 'content', 'tag', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['userId', 'title', 'content', 'tag', 'createdAt', 'updatedAt']) &&
+        isValidNote(incoming(), userId);
+      allow update: if isOwner(userId) && isValidId(noteId) &&
+        isValidNote(incoming(), userId) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['title', 'content', 'tag', 'updatedAt']);
+      allow delete: if isOwner(userId) && isValidId(noteId);
+    }
+
+    match /users/{userId}/memories/{memoryId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(memoryId);
+      allow create: if isOwner(userId) && isValidId(memoryId) &&
+        incoming().keys().hasAll(['userId', 'fact', 'category', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['userId', 'fact', 'category', 'createdAt', 'updatedAt']) &&
+        isValidMemoryFact(incoming(), userId);
+      allow update: if isOwner(userId) && isValidId(memoryId) &&
+        isValidMemoryFact(incoming(), userId) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['fact', 'category', 'updatedAt']);
+      allow delete: if isOwner(userId) && isValidId(memoryId);
+    }
+
+    match /users/{userId}/history/{entryId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(entryId);
+      allow create: if isOwner(userId) && isValidId(entryId) &&
+        incoming().keys().hasAll(['userId', 'prompt', 'mode', 'status', 'stepCount', 'logs', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['userId', 'prompt', 'mode', 'status', 'stepCount', 'logs', 'createdAt', 'updatedAt']) &&
+        isValidTaskHistory(incoming(), userId);
+      allow update: if isOwner(userId) && isValidId(entryId) &&
+        isValidTaskHistory(incoming(), userId) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'stepCount', 'logs', 'updatedAt']);
+      allow delete: if isOwner(userId) && isValidId(entryId);
+    }
+
+    match /users/{userId}/profile/{docId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(docId);
+      allow create: if isOwner(userId) && isValidId(docId) &&
+        incoming().keys().hasAll(['userId', 'soulMd', 'userMd', 'agentMd', 'userName', 'archetype', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['userId', 'soulMd', 'userMd', 'agentMd', 'userName', 'archetype', 'createdAt', 'updatedAt']) &&
+        isValidHermesProfile(incoming(), userId);
+      allow update: if isOwner(userId) && isValidId(docId) &&
+        isValidHermesProfile(incoming(), userId) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['soulMd', 'userMd', 'agentMd', 'userName', 'archetype', 'updatedAt']);
+      allow delete: if isOwner(userId) && isValidId(docId);
+    }
+  }
+}

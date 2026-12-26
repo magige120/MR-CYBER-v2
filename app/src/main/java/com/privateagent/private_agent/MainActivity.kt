@@ -1,21 +1,44 @@
 package com.privateagent.private_agent
 
+import android.app.Application
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import androidx.credentials.CredentialManager
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.auth
 import com.privateagent.private_agent.data.model.AppMode
+import com.privateagent.private_agent.firebase.JarvisFirestoreRepository
+import com.privateagent.private_agent.firebase.configureAppCheck
+import com.privateagent.private_agent.firebase.signOutUser
+import com.privateagent.private_agent.services.JarvisOverlayService
 import com.privateagent.private_agent.services.JarvisViewModel
 import com.privateagent.private_agent.ui.dialogs.AirGesturesDialog
 import com.privateagent.private_agent.ui.dialogs.AirspaceRadarDialog
@@ -28,6 +51,7 @@ import com.privateagent.private_agent.ui.dialogs.NotesDialog
 import com.privateagent.private_agent.ui.dialogs.OpticalSolverDialog
 import com.privateagent.private_agent.ui.dialogs.PolyglotDiplomatDialog
 import com.privateagent.private_agent.ui.dialogs.TodoDialog
+import com.privateagent.private_agent.ui.screens.AuthScreen
 import com.privateagent.private_agent.ui.screens.CodeBlackScreen
 import com.privateagent.private_agent.ui.screens.HomeScreen
 import com.privateagent.private_agent.ui.screens.JarvisSettingsScreen
@@ -46,25 +70,86 @@ import kotlinx.serialization.Serializable
 @Serializable data class RouteSessionDetail(val entryId: String)
 
 class MainActivity : ComponentActivity() {
+    private val summonVoiceCount = mutableIntStateOf(0)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Configure App Check with launch intent BEFORE Compose UI, ViewModels, or Firebase calls
+        configureAppCheck(this, intent)
+        handleSummonIntent(intent)
         enableEdgeToEdge()
         setContent {
-            JarvisApp()
+            AppRoot(summonVoiceCount = summonVoiceCount.intValue)
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleSummonIntent(intent)
+    }
+
+    private fun handleSummonIntent(intent: Intent?) {
+        if (intent?.getBooleanExtra(JarvisOverlayService.EXTRA_SUMMON_VOICE, false) == true) {
+            summonVoiceCount.intValue += 1
+            intent.removeExtra(JarvisOverlayService.EXTRA_SUMMON_VOICE)
         }
     }
 }
 
 @Composable
-private fun JarvisApp(vm: JarvisViewModel = viewModel()) {
+private fun AppRoot(summonVoiceCount: Int) {
+    var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
+
+    DisposableEffect(Unit) {
+        val listener = FirebaseAuth.AuthStateListener { auth ->
+            currentUser = auth.currentUser
+        }
+        Firebase.auth.addAuthStateListener(listener)
+        onDispose { Firebase.auth.removeAuthStateListener(listener) }
+    }
+
+    if (currentUser == null) {
+        JarvisTheme(forceDark = true) {
+            AuthScreen(onAuthSuccess = { currentUser = Firebase.auth.currentUser })
+        }
+    } else {
+        val uid = currentUser!!.uid
+        val email = currentUser!!.email
+        key(uid) {
+            AuthenticatedJarvisApp(uid = uid, userEmail = email, summonVoiceCount = summonVoiceCount)
+        }
+    }
+}
+
+@Composable
+private fun AuthenticatedJarvisApp(uid: String, userEmail: String?, summonVoiceCount: Int) {
+    val context = LocalContext.current
+    val app = context.applicationContext as Application
+    val scope = rememberCoroutineScope()
+    val credentialManager = remember(context) { CredentialManager.create(context) }
+
+    val vm: JarvisViewModel = viewModel(
+        key = uid,
+        factory = viewModelFactory {
+            initializer {
+                JarvisViewModel(
+                    app = app,
+                    userId = uid,
+                    firestoreRepo = JarvisFirestoreRepository(app)
+                )
+            }
+        }
+    )
+
     val settings by vm.settings.collectAsStateWithLifecycle()
     val messages by vm.messages.collectAsStateWithLifecycle()
-    val history by vm.dataRepo.history.collectAsStateWithLifecycle()
-    val todos by vm.dataRepo.todos.collectAsStateWithLifecycle()
-    val calendar by vm.dataRepo.calendar.collectAsStateWithLifecycle()
-    val notes by vm.dataRepo.notes.collectAsStateWithLifecycle()
+    val history by vm.history.collectAsStateWithLifecycle()
+    val todos by vm.todos.collectAsStateWithLifecycle()
+    val calendar by vm.calendar.collectAsStateWithLifecycle()
+    val notes by vm.notes.collectAsStateWithLifecycle()
     val workflows by vm.dataRepo.workflows.collectAsStateWithLifecycle()
-    val memories by vm.dataRepo.memories.collectAsStateWithLifecycle()
+    val memories by vm.memories.collectAsStateWithLifecycle()
     val soulMd by vm.dataRepo.soulMd.collectAsStateWithLifecycle()
     val userMd by vm.dataRepo.userMd.collectAsStateWithLifecycle()
     val agentMd by vm.dataRepo.agentMd.collectAsStateWithLifecycle()
@@ -86,6 +171,7 @@ private fun JarvisApp(vm: JarvisViewModel = viewModel()) {
     val telemetry by vm.chargingTelemetry.collectAsStateWithLifecycle()
     val lastGesture by vm.lastAirGesture.collectAsStateWithLifecycle()
     val sentryCount by vm.sentryAlertCount.collectAsStateWithLifecycle()
+    val isBgServiceRunning by vm.isBackgroundServiceRunning.collectAsStateWithLifecycle()
     val decoupledTasks by vm.decoupledTasks.collectAsStateWithLifecycle()
     val polyglotMsgs by vm.polyglotMessages.collectAsStateWithLifecycle()
     val opticalResult by vm.opticalResult.collectAsStateWithLifecycle()
@@ -101,6 +187,34 @@ private fun JarvisApp(vm: JarvisViewModel = viewModel()) {
     var showOptical by remember { mutableStateOf(false) }
     var showRadar by remember { mutableStateOf(false) }
     var showNetworkAudit by remember { mutableStateOf(false) }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, vm) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> vm.setAppForeground(true)
+                Lifecycle.Event.ON_STOP -> vm.setAppForeground(false)
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val openOverlaySettings: () -> Unit = {
+        runCatching {
+            context.startActivity(
+                Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}"))
+            )
+        }
+    }
+    val floatingActive = settings.floatingCopilotEnabled && isBgServiceRunning
+
+    LaunchedEffect(summonVoiceCount) {
+        if (summonVoiceCount > 0) {
+            vm.summonVoiceFromBackground()
+        }
+    }
 
     val navController = rememberNavController()
     val startDestination: Any = if (settings.onboardingComplete) RouteHome else RouteOnboarding
@@ -161,10 +275,9 @@ private fun JarvisApp(vm: JarvisViewModel = viewModel()) {
                     onOpenNotes = { showNotes = true },
                     onOpenBrainDump = { showBrainDump = true },
                     onOpenMultiTask = { showMultiTask = true },
-                    onToggleAlwaysOn = {
-                        vm.settingsRepo.update { it.copy(alwaysOnListening = !it.alwaysOnListening) }
-                        if (!settings.alwaysOnListening) vm.toggleVoiceInput()
-                    },
+                    onToggleAlwaysOn = { vm.toggleAlwaysOnListening() },
+                    floatingActive = floatingActive,
+                    onToggleFloating = { vm.toggleFloatingCopilot(openOverlaySettings) },
                     onSelfEvolve = { vm.evolveHermesSelf() },
                     onToggleAirGestures = {
                         vm.settingsRepo.update { it.copy(airGesturesEnabled = !it.airGesturesEnabled) }
@@ -179,11 +292,19 @@ private fun JarvisApp(vm: JarvisViewModel = viewModel()) {
             composable<RouteSettings> {
                 SettingsScreen(
                     settings = settings,
+                    userEmail = userEmail,
                     onBack = { navController.popBackStack() },
                     onOpenJarvisSettings = { navController.navigate(RouteJarvisSettings) },
                     onOpenPermissions = { navController.navigate(RoutePermissions) },
                     onSelectProvider = { vm.settingsRepo.applyProviderPreset(it) },
-                    onUpdateSettings = { vm.settingsRepo.update(it) }
+                    onUpdateSettings = { vm.settingsRepo.update(it) },
+                    onSignOut = {
+                        signOutUser(
+                            credentialManager = credentialManager,
+                            scope = scope,
+                            onBeforeSignOut = { vm.prepareSignOut() }
+                        )
+                    }
                 )
             }
             composable<RouteJarvisSettings> {
@@ -199,14 +320,14 @@ private fun JarvisApp(vm: JarvisViewModel = viewModel()) {
                     onTestVoice = { vm.hardware.speak("All systems nominal, ${settings.userName}. Ready for your command.") },
                     onRunWorkflow = { vm.runWorkflow(it) },
                     onToggleWorkflow = { vm.dataRepo.toggleWorkflow(it) },
-                    onDeleteMemory = { vm.dataRepo.deleteMemoryFact(it) },
-                    onClearMemories = { vm.dataRepo.clearMemories() },
-                    onSaveHermes = { s, u, a ->
-                        vm.dataRepo.updateHermesDocs(s, u, a)
-                        vm.setStatusBanner("Hermes evolution docs saved.")
-                    },
+                    onDeleteMemory = { vm.deleteMemoryFact(it) },
+                    onClearMemories = { vm.clearMemories() },
+                    onSaveHermes = { s, u, a -> vm.saveHermesDocs(s, u, a) },
                     onEvolveHermes = { vm.evolveHermesSelf() },
-                    onResetHermes = { vm.dataRepo.resetHermesDocs() },
+                    onResetHermes = {
+                        vm.dataRepo.resetHermesDocs()
+                        vm.saveHermesDocs(vm.dataRepo.soulMd.value, vm.dataRepo.userMd.value, vm.dataRepo.agentMd.value)
+                    },
                     onOpenPolyglot = { showPolyglot = true },
                     onOpenOptical = { showOptical = true },
                     onOpenRadar = { showRadar = true },
@@ -217,7 +338,11 @@ private fun JarvisApp(vm: JarvisViewModel = viewModel()) {
                     onToggleTorch = {
                         val on = vm.hardware.toggleTorch()
                         vm.setStatusBanner("Flashlight ${if (on) "ON" else "OFF"}.")
-                    }
+                    },
+                    floatingActive = floatingActive,
+                    canDrawOverlays = vm.hardware.canDrawOverlays(),
+                    onToggleFloating = { vm.toggleFloatingCopilot(openOverlaySettings) },
+                    onRequestOverlayPermission = openOverlaySettings
                 )
             }
             composable<RoutePermissions> {
@@ -236,7 +361,6 @@ private fun JarvisApp(vm: JarvisViewModel = viewModel()) {
             }
         }
 
-        // Global Dialogs & Overlays
         if (showCharging) {
             ArcReactorChargingDialog(telemetry = telemetry, onDismiss = { vm.dismissChargingOverlay() })
         }
@@ -251,25 +375,25 @@ private fun JarvisApp(vm: JarvisViewModel = viewModel()) {
         if (showTodos) {
             TodoDialog(
                 items = todos,
-                onAdd = { vm.dataRepo.addTodo(it) },
-                onToggle = { vm.dataRepo.toggleTodo(it) },
-                onDelete = { vm.dataRepo.deleteTodo(it) },
+                onAdd = { vm.addTodo(it) },
+                onToggle = { vm.toggleTodo(it) },
+                onDelete = { vm.deleteTodo(it) },
                 onDismiss = { showTodos = false }
             )
         }
         if (showCalendar) {
             CalendarDialog(
                 items = calendar,
-                onAdd = { t, w -> vm.dataRepo.addCalendarItem(t, w) },
-                onDelete = { vm.dataRepo.deleteCalendarItem(it) },
+                onAdd = { t, w -> vm.addCalendarEvent(t, w) },
+                onDelete = { vm.deleteCalendarEvent(it) },
                 onDismiss = { showCalendar = false }
             )
         }
         if (showNotes) {
             NotesDialog(
                 items = notes,
-                onAdd = { t, b -> vm.dataRepo.addNote(t, b) },
-                onDelete = { vm.dataRepo.deleteNote(it) },
+                onAdd = { t, b -> vm.addNote(t, b) },
+                onDelete = { vm.deleteNote(it) },
                 onDismiss = { showNotes = false }
             )
         }

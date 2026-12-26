@@ -119,9 +119,9 @@ data class AiProviderPreset(
 ) {
     companion object {
         val presets = listOf(
+            AiProviderPreset("firebase_ai", "Gemini (Firebase AI)", "", "gemini-4-hydrogen", requiresApiKey = false),
             AiProviderPreset("deepseek", "DeepSeek", "https://api.deepseek.com/v1", "deepseek-chat"),
             AiProviderPreset("openai", "OpenAI", "https://api.openai.com/v1", "gpt-4o-mini"),
-            AiProviderPreset("gemini", "Gemini (OpenAI API)", "https://generativelanguage.googleapis.com/v1beta/openai", "gemini-2.0-flash"),
             AiProviderPreset("openrouter", "OpenRouter", "https://openrouter.ai/api/v1", "openai/gpt-4o-mini"),
             AiProviderPreset("nvidia", "NVIDIA NIM", "https://integrate.api.nvidia.com/v1", "meta/llama-3.3-70b-instruct"),
             AiProviderPreset("ollama", "Ollama (Local)", "http://127.0.0.1:11434/v1", "llama3.2", requiresApiKey = false),

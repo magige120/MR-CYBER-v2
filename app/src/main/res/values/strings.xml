@@ -11,4 +11,6 @@
     <string name="cd_stop_task">Stop active task</string>
     <string name="cd_jarvis_hologram">JARVIS hologram interface. Tap to speak, double-tap to recenter.</string>
     <string name="cd_arc_reactor">Arc Reactor core. Tap to speak, double-tap to recenter.</string>
+    <string name="overlay_service_label">JARVIS Background &amp; Floating Pop-Up</string>
+    <string name="overlay_notification_channel">JARVIS Background Core</string>
 </resources>

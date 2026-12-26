@@ -41,6 +41,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Notes
+import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Stop
@@ -129,6 +130,8 @@ fun HomeScreen(
     onOpenBrainDump: () -> Unit,
     onOpenMultiTask: () -> Unit,
     onToggleAlwaysOn: () -> Unit,
+    floatingActive: Boolean,
+    onToggleFloating: () -> Unit,
     onSelfEvolve: () -> Unit,
     onToggleAirGestures: () -> Unit,
     onToggleJarvisStyle: () -> Unit,
@@ -148,15 +151,31 @@ fun HomeScreen(
         if (granted) onToggleVoice()
     }
 
+    val alwaysOnPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) onToggleAlwaysOn()
+    }
+
     val safeToggleVoice = {
         val hasPerm = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
             PackageManager.PERMISSION_GRANTED
         if (hasPerm) onToggleVoice() else audioPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
     }
 
+    val safeToggleAlwaysOn = {
+        val hasPerm = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+        if (settings.alwaysOnListening || hasPerm) {
+            onToggleAlwaysOn()
+        } else {
+            alwaysOnPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
     LaunchedEffect(messages.size) {
         if (messages.isNotEmpty()) {
-            listState.animateScrollToItem(messages.size - 1)
+            listState.scrollToItem(messages.size - 1)
         }
     }
 
@@ -260,6 +279,16 @@ fun HomeScreen(
                     },
                     actions = {
                         IconButton(
+                            onClick = onToggleFloating,
+                            modifier = Modifier.testTag("toggle_floating_popup_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.PictureInPictureAlt,
+                                contentDescription = "Toggle background floating pop-up",
+                                tint = if (floatingActive) JarvisColors.ArcCyan else MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                        IconButton(
                             onClick = onOpenBrainDump,
                             modifier = Modifier.testTag("open_brain_dump_button")
                         ) {
@@ -343,10 +372,12 @@ fun HomeScreen(
                         partialTranscript = partialTranscript,
                         emotion = emotion,
                         alwaysOn = settings.alwaysOnListening,
+                        floatingActive = floatingActive,
                         airGestures = settings.airGesturesEnabled,
                         macroRecording = settings.macroRecording,
                         onTapCore = safeToggleVoice,
-                        onToggleAlwaysOn = onToggleAlwaysOn,
+                        onToggleAlwaysOn = safeToggleAlwaysOn,
+                        onToggleFloating = onToggleFloating,
                         onOpenMultiTask = onOpenMultiTask,
                         onSelfEvolve = onSelfEvolve,
                         onToggleAirGestures = onToggleAirGestures,

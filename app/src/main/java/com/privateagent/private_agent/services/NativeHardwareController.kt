@@ -40,6 +40,9 @@ import java.util.Locale
 import java.util.UUID
 import kotlin.math.sqrt
 
+private val MARKDOWN_STRIP_REGEX = Regex("[*_`#>]")
+private val WHITESPACE_REGEX = Regex("\\s+")
+
 class NativeHardwareController(private val context: Context) : SensorEventListener {
 
     private val sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
@@ -48,6 +51,7 @@ class NativeHardwareController(private val context: Context) : SensorEventListen
 
     private var tts: TextToSpeech? = null
     private var ttsReady = false
+    private var lastAppliedVoiceKey: Triple<VoicePreset, Float, Float>? = null
     private var speechRecognizer: SpeechRecognizer? = null
     private var isFlashOn = false
 
@@ -80,6 +84,7 @@ class NativeHardwareController(private val context: Context) : SensorEventListen
     val sentryAlertCount: StateFlow<Int> = _sentryAlertCount.asStateFlow()
 
     var onSpeechFinal: ((String) -> Unit)? = null
+    var onSpeechError: ((Int) -> Unit)? = null
     var onAirGesture: ((String) -> Unit)? = null
     var onSentryMotion: ((Float) -> Unit)? = null
     var onChargingConnected: ((ChargingTelemetry) -> Unit)? = null
@@ -137,11 +142,16 @@ class NativeHardwareController(private val context: Context) : SensorEventListen
 
     fun applyVoicePreset(preset: VoicePreset, rate: Float, pitch: Float) {
         if (!ttsReady) return
+        val clampedRate = rate.coerceIn(0.6f, 1.6f)
+        val clampedPitch = pitch.coerceIn(0.6f, 1.4f)
+        val key = Triple(preset, clampedRate, clampedPitch)
+        if (key == lastAppliedVoiceKey) return
+        lastAppliedVoiceKey = key
+
         val locale = Locale.forLanguageTag(preset.languageTag)
         tts?.language = locale
-        tts?.setSpeechRate(rate.coerceIn(0.6f, 1.6f))
-        tts?.setPitch(pitch.coerceIn(0.6f, 1.4f))
-        // Pick matching gender-hinted local voice if available
+        tts?.setSpeechRate(clampedRate)
+        tts?.setPitch(clampedPitch)
         val desiredMale = preset == VoicePreset.RYAN_UK || preset == VoicePreset.GUY_US
         val voices = tts?.voices.orEmpty().filter {
             it.locale.language == locale.language && it.locale.country == locale.country
@@ -156,14 +166,24 @@ class NativeHardwareController(private val context: Context) : SensorEventListen
         }
     }
 
+    private fun cleanForSpeech(text: String): String = text
+        .replace(MARKDOWN_STRIP_REGEX, "")
+        .replace(WHITESPACE_REGEX, " ")
+        .trim()
+
     fun speak(text: String) {
         if (!ttsReady || text.isBlank()) return
-        val clean = text
-            .replace(Regex("[*_`#>]"), "")
-            .replace(Regex("\\s+"), " ")
-            .trim()
-        val params = Bundle()
-        tts?.speak(clean, TextToSpeech.QUEUE_FLUSH, params, UUID.randomUUID().toString())
+        val clean = cleanForSpeech(text)
+        if (clean.isEmpty()) return
+        tts?.speak(clean, TextToSpeech.QUEUE_FLUSH, Bundle(), UUID.randomUUID().toString())
+    }
+
+    fun speakQueued(text: String, flushFirst: Boolean) {
+        if (!ttsReady || text.isBlank()) return
+        val clean = cleanForSpeech(text)
+        if (clean.isEmpty()) return
+        val mode = if (flushFirst) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
+        tts?.speak(clean, mode, Bundle(), UUID.randomUUID().toString())
     }
 
     fun stopSpeaking() {
@@ -178,8 +198,8 @@ class NativeHardwareController(private val context: Context) : SensorEventListen
     fun startListening() {
         if (!hasAudioPermission()) return
         if (!SpeechRecognizer.isRecognitionAvailable(context)) return
-        stopSpeaking()
-        stopListening()
+        if (_isSpeaking.value) stopSpeaking()
+        if (speechRecognizer != null) stopListening()
 
         // Explicitly use standard createSpeechRecognizer (avoids OEM createOnDeviceSpeechRecognizer bug)
         val recognizer = SpeechRecognizer.createSpeechRecognizer(context)
@@ -205,6 +225,7 @@ class NativeHardwareController(private val context: Context) : SensorEventListen
             override fun onError(error: Int) {
                 _isListening.value = false
                 _soundLevel.value = 0f
+                onSpeechError?.invoke(error)
             }
 
             override fun onResults(results: Bundle?) {
@@ -233,17 +254,26 @@ class NativeHardwareController(private val context: Context) : SensorEventListen
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+            // Shorten silence wait so commands finalize promptly after the user stops speaking
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1100L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 850L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 400L)
         }
         runCatching { recognizer.startListening(intent) }
     }
 
     fun stopListening() {
-        runCatching {
-            speechRecognizer?.stopListening()
-            speechRecognizer?.cancel()
-            speechRecognizer?.destroy()
+        val current = speechRecognizer ?: run {
+            _isListening.value = false
+            _soundLevel.value = 0f
+            return
         }
         speechRecognizer = null
+        runCatching {
+            current.stopListening()
+            current.cancel()
+            current.destroy()
+        }
         _isListening.value = false
         _soundLevel.value = 0f
     }

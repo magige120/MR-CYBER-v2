@@ -1,0 +1,119 @@
+{
+  "entities": {
+    "Todo": {
+      "title": "Todo",
+      "description": "User task item stored in Firestore under users/{userId}/todos/{todoId}.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "title": { "type": "string", "description": "Task title (1..200 chars)." },
+        "notes": { "type": "string", "description": "Optional notes (<= 1000 chars)." },
+        "priority": { "type": "integer", "description": "Priority level 0 (low), 1 (normal), 2 (high)." },
+        "done": { "type": "boolean", "description": "Completion flag." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "title", "priority", "done", "createdAt", "updatedAt"]
+    },
+    "CalendarEvent": {
+      "title": "CalendarEvent",
+      "description": "Scheduled calendar item under users/{userId}/calendar/{eventId}.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "title": { "type": "string", "description": "Event title (1..200 chars)." },
+        "dateTimeLabel": { "type": "string", "description": "Human-readable time label (1..120 chars)." },
+        "location": { "type": "string", "description": "Optional location (<= 200 chars)." },
+        "notes": { "type": "string", "description": "Optional notes (<= 1000 chars)." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp." }
+      },
+      "required": ["userId", "title", "dateTimeLabel", "createdAt", "updatedAt"]
+    },
+    "Note": {
+      "title": "Note",
+      "description": "Knowledge base note under users/{userId}/notes/{noteId}.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "title": { "type": "string", "description": "Note title (1..200 chars)." },
+        "content": { "type": "string", "description": "Note body (<= 5000 chars)." },
+        "tag": { "type": "string", "description": "Category tag (1..60 chars)." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp." }
+      },
+      "required": ["userId", "title", "content", "tag", "createdAt", "updatedAt"]
+    },
+    "MemoryFact": {
+      "title": "MemoryFact",
+      "description": "Long-term user memory fact under users/{userId}/memories/{memoryId}.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "fact": { "type": "string", "description": "Stored fact (1..500 chars)." },
+        "category": { "type": "string", "description": "Memory category (1..60 chars)." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp." }
+      },
+      "required": ["userId", "fact", "category", "createdAt", "updatedAt"]
+    },
+    "TaskHistory": {
+      "title": "TaskHistory",
+      "description": "Session transcript log under users/{userId}/history/{entryId}.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "prompt": { "type": "string", "description": "Initial prompt (1..1000 chars)." },
+        "mode": { "type": "string", "enum": ["AGENT", "CHAT", "JARVIS"] },
+        "status": { "type": "string", "enum": ["RUNNING", "PAUSED", "COMPLETED", "FAILED", "CANCELLED"] },
+        "stepCount": { "type": "integer", "description": "Number of logged steps (>= 0)." },
+        "logs": { "type": "array", "description": "Bounded log entries (<= 60 strings)." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp." }
+      },
+      "required": ["userId", "prompt", "mode", "status", "stepCount", "logs", "createdAt", "updatedAt"]
+    },
+    "HermesProfile": {
+      "title": "HermesProfile",
+      "description": "User-owned Hermes persona & markdown documents under users/{userId}/profile/{docId}.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "soulMd": { "type": "string", "description": "SOUL.md content (<= 10000 chars)." },
+        "userMd": { "type": "string", "description": "USER.md content (<= 10000 chars)." },
+        "agentMd": { "type": "string", "description": "AGENT.md content (<= 10000 chars)." },
+        "userName": { "type": "string", "description": "Preferred form of address (1..80 chars)." },
+        "archetype": { "type": "string", "description": "Personality archetype ID (1..40 chars)." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp." }
+      },
+      "required": ["userId", "soulMd", "userMd", "agentMd", "userName", "archetype", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/todos/{todoId}": {
+      "schema": { "$ref": "#/entities/Todo" },
+      "description": "User-scoped to-do tasks."
+    },
+    "/users/{userId}/calendar/{eventId}": {
+      "schema": { "$ref": "#/entities/CalendarEvent" },
+      "description": "User-scoped calendar events."
+    },
+    "/users/{userId}/notes/{noteId}": {
+      "schema": { "$ref": "#/entities/Note" },
+      "description": "User-scoped knowledge base notes."
+    },
+    "/users/{userId}/memories/{memoryId}": {
+      "schema": { "$ref": "#/entities/MemoryFact" },
+      "description": "User-scoped long-term memory facts."
+    },
+    "/users/{userId}/history/{entryId}": {
+      "schema": { "$ref": "#/entities/TaskHistory" },
+      "description": "User-scoped session replay logs."
+    },
+    "/users/{userId}/profile/{docId}": {
+      "schema": { "$ref": "#/entities/HermesProfile" },
+      "description": "User-scoped Hermes docs and persona profile."
+    }
+  }
+}

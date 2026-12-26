@@ -22,6 +22,7 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Hearing
 import androidx.compose.material.icons.rounded.NetworkCheck
 import androidx.compose.material.icons.rounded.PanTool
+import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.Radar
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Translate
@@ -85,7 +86,11 @@ fun JarvisSettingsScreen(
     onOpenCharging: () -> Unit,
     onTriggerCodeBlack: () -> Unit,
     onTestDiagnostics: () -> Unit,
-    onToggleTorch: () -> Unit
+    onToggleTorch: () -> Unit,
+    floatingActive: Boolean,
+    canDrawOverlays: Boolean,
+    onToggleFloating: () -> Unit,
+    onRequestOverlayPermission: () -> Unit
 ) {
     var soulDraft by remember(soulMd) { mutableStateOf(soulMd) }
     var userDraft by remember(userMd) { mutableStateOf(userMd) }
@@ -126,11 +131,26 @@ fun JarvisSettingsScreen(
                     Spacer(Modifier.height(10.dp))
                     GlassSwitchRow(
                         title = "Always-On Listening",
-                        subtitle = "Hands-free speech trigger when HUD is active",
+                        subtitle = "Hands-free continuous listening when HUD is active",
                         icon = Icons.Rounded.Hearing,
                         checked = settings.alwaysOnListening,
                         onCheckedChange = { c -> onUpdateSettings { it.copy(alwaysOnListening = c) } }
                     )
+                    GlassSwitchRow(
+                        title = "Background & Floating Pop-Up",
+                        subtitle = "Keep JARVIS alive in the background with a draggable bubble over any app",
+                        icon = Icons.Rounded.PictureInPictureAlt,
+                        checked = floatingActive,
+                        onCheckedChange = { onToggleFloating() }
+                    )
+                    if (!canDrawOverlays) {
+                        OutlinedButton(
+                            onClick = onRequestOverlayPermission,
+                            modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp)
+                        ) {
+                            Text("Allow Display Over Other Apps")
+                        }
+                    }
                     GlassSwitchRow(
                         title = "Air Gestures (Proximity)",
                         subtitle = "Wave to toggle mic, double-wave to silence, hover for HUD",

@@ -38,6 +38,7 @@ import androidx.compose.material.icons.rounded.CallSplit
 import androidx.compose.material.icons.rounded.FiberManualRecord
 import androidx.compose.material.icons.rounded.Hearing
 import androidx.compose.material.icons.rounded.PanTool
+import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.Radar
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material3.Icon
@@ -90,10 +91,12 @@ fun JarvisHudComposable(
     partialTranscript: String,
     emotion: DetectedEmotion,
     alwaysOn: Boolean,
+    floatingActive: Boolean,
     airGestures: Boolean,
     macroRecording: Boolean,
     onTapCore: () -> Unit,
     onToggleAlwaysOn: () -> Unit,
+    onToggleFloating: () -> Unit,
     onOpenMultiTask: () -> Unit,
     onSelfEvolve: () -> Unit,
     onToggleAirGestures: () -> Unit,
@@ -108,27 +111,31 @@ fun JarvisHudComposable(
         JarvisVisualState.ERROR -> JarvisColors.Crimson
         JarvisVisualState.IDLE -> JarvisColors.ArcCyan
     }
-    val auraColor by animateColorAsState(targetAura, tween(500), label = "jarvis_aura")
+    val auraColor by animateColorAsState(targetAura, tween(260), label = "jarvis_aura")
 
     val infinite = rememberInfiniteTransition(label = "jarvis_hud_anim")
-    val outerAngle by infinite.animateFloat(
+    val outerAngleState = infinite.animateFloat(
         initialValue = 0f,
         targetValue = 360f,
         animationSpec = infiniteRepeatable(tween(24000, easing = LinearEasing)),
         label = "outer_angle"
     )
-    val midAngle by infinite.animateFloat(
+    val midAngleState = infinite.animateFloat(
         initialValue = 360f,
         targetValue = 0f,
         animationSpec = infiniteRepeatable(tween(15000, easing = LinearEasing)),
         label = "mid_angle"
     )
-    val pulse by infinite.animateFloat(
+    val pulseState = infinite.animateFloat(
         initialValue = 0.86f,
         targetValue = 1.08f,
         animationSpec = infiniteRepeatable(tween(1800), RepeatMode.Reverse),
         label = "core_pulse"
     )
+    val barCount = 48
+    val barAnglesRad = remember {
+        DoubleArray(barCount) { i -> Math.toRadians(i * (360.0 / barCount)) }
+    }
 
     var offsetX by remember { mutableFloatStateOf(0f) }
     var offsetY by remember { mutableFloatStateOf(0f) }
@@ -202,6 +209,9 @@ fun JarvisHudComposable(
             ) {
                 // Ambient radial aura + rotating armillary rings + vocal spectrum
                 Canvas(modifier = Modifier.fillMaxSize()) {
+                    val outerAngle = outerAngleState.value
+                    val midAngle = midAngleState.value
+                    val pulse = pulseState.value
                     val center = Offset(size.width / 2f, size.height / 2f)
                     val baseR = size.minDimension * 0.44f
                     val dynamicBoost = if (visualState == JarvisVisualState.LISTENING || visualState == JarvisVisualState.SPEAKING) {
@@ -256,28 +266,34 @@ fun JarvisHudComposable(
                         )
                     }
 
-                    // Radial vocal spectrum bars
-                    val barCount = 48
+                    // Radial vocal spectrum bars (rotated once in draw scope)
                     val spectrumBase = baseR * 0.88f
-                    for (i in 0 until barCount) {
-                        val angleRad = Math.toRadians(i * (360.0 / barCount) + outerAngle * 0.4)
-                        val wave = (sin(i * 0.7 + outerAngle * 0.1) + 1.0) * 0.5
-                        val len = when (visualState) {
-                            JarvisVisualState.LISTENING -> (8f + 26f * soundLevel * wave.toFloat() + 6f)
-                            JarvisVisualState.SPEAKING -> (10f + 24f * wave.toFloat() * pulse)
-                            JarvisVisualState.THINKING -> (6f + 14f * wave.toFloat())
-                            else -> 5f
+                    val isIdle = visualState == JarvisVisualState.IDLE
+                    val barColor = auraColor.copy(alpha = if (isIdle) 0.25f else 0.78f)
+                    rotate(outerAngle * 0.4f, pivot = center) {
+                        for (i in 0 until barCount) {
+                            val angleRad = barAnglesRad[i]
+                            val cosA = cos(angleRad).toFloat()
+                            val sinA = sin(angleRad).toFloat()
+                            val len = if (isIdle) {
+                                5f
+                            } else {
+                                val wave = ((sin(i * 0.7 + outerAngle * 0.1) + 1.0) * 0.5).toFloat()
+                                when (visualState) {
+                                    JarvisVisualState.LISTENING -> 8f + 26f * soundLevel * wave + 6f
+                                    JarvisVisualState.SPEAKING -> 10f + 24f * wave * pulse
+                                    JarvisVisualState.THINKING -> 6f + 14f * wave
+                                    else -> 5f
+                                }
+                            }
+                            val outerR = spectrumBase + len * dynamicBoost
+                            drawLine(
+                                color = barColor,
+                                start = Offset(center.x + cosA * spectrumBase, center.y + sinA * spectrumBase),
+                                end = Offset(center.x + cosA * outerR, center.y + sinA * outerR),
+                                strokeWidth = 3f
+                            )
                         }
-                        val sx = center.x + (cos(angleRad) * spectrumBase).toFloat()
-                        val sy = center.y + (sin(angleRad) * spectrumBase).toFloat()
-                        val ex = center.x + (cos(angleRad) * (spectrumBase + len * dynamicBoost)).toFloat()
-                        val ey = center.y + (sin(angleRad) * (spectrumBase + len * dynamicBoost)).toFloat()
-                        drawLine(
-                            color = auraColor.copy(alpha = if (visualState == JarvisVisualState.IDLE) 0.25f else 0.78f),
-                            start = Offset(sx, sy),
-                            end = Offset(ex, ey),
-                            strokeWidth = 3f
-                        )
                     }
                 }
 
@@ -362,7 +378,7 @@ fun JarvisHudComposable(
             )
         }
 
-        // Horizontal 6 Action Pods
+        // Horizontal Action Pods
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -370,6 +386,7 @@ fun JarvisHudComposable(
                 .padding(bottom = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            HudActionPod("FLOATING", Icons.Rounded.PictureInPictureAlt, floatingActive, JarvisColors.ArcCyan, onToggleFloating)
             HudActionPod("ALWAYS-ON", Icons.Rounded.Hearing, alwaysOn, JarvisColors.Emerald, onToggleAlwaysOn)
             HudActionPod("MULTITASK", Icons.Rounded.CallSplit, false, JarvisColors.ArcCyan, onOpenMultiTask)
             HudActionPod("EVOLVE", Icons.Rounded.AutoFixHigh, false, JarvisColors.QuantumViolet, onSelfEvolve)

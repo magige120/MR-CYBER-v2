@@ -92,6 +92,18 @@
             </intent-filter>
         </service>
 
+        <!-- Persistent background service & draggable floating pop-up bubble -->
+        <service
+            android:name=".services.JarvisOverlayService"
+            android:enabled="true"
+            android:exported="false"
+            android:foregroundServiceType="specialUse"
+            android:label="@string/overlay_service_label">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="User-enabled persistent assistant background service with draggable floating pop-up bubble and quick voice summon notification." />
+        </service>
+
         <!-- FileProvider for Jarvis Eye camera captures -->
         <provider
             android:name="androidx.core.content.FileProvider"

@@ -17,15 +17,15 @@ data class AppSettings(
     val themeMode: AppThemeMode = AppThemeMode.DARK,
     val activeMode: AppMode = AppMode.JARVIS,
     val jarvisScreenStyle: JarvisScreenStyle = JarvisScreenStyle.ARC_REACTOR,
-    val providerId: String = "gemini",
+    val providerId: String = "firebase_ai",
     val apiKey: String = "",
-    val baseUrl: String = AiProviderPreset.byId("gemini").baseUrl,
-    val model: String = AiProviderPreset.byId("gemini").defaultModel,
+    val baseUrl: String = AiProviderPreset.byId("firebase_ai").baseUrl,
+    val model: String = AiProviderPreset.byId("firebase_ai").defaultModel,
     val temperature: Float = 0.4f,
     val maxTokens: Int = 1024,
     val systemPrompt: String = DEFAULT_SYSTEM_PROMPT,
     val maxSteps: Int = 15,
-    val stepDelayMs: Int = 900,
+    val stepDelayMs: Int = 400,
     val confirmSensitiveActions: Boolean = true,
     val alwaysOnListening: Boolean = false,
     val airGesturesEnabled: Boolean = false,
@@ -64,7 +64,8 @@ class SettingsRepository(context: Context) {
     val settings: StateFlow<AppSettings> = _settings.asStateFlow()
 
     private fun load(): AppSettings {
-        val providerId = prefs.getString("provider_id", "gemini") ?: "gemini"
+        val rawProvider = prefs.getString("provider_id", "firebase_ai") ?: "firebase_ai"
+        val providerId = if (rawProvider == "gemini") "firebase_ai" else rawProvider
         val preset = AiProviderPreset.byId(providerId)
         return AppSettings(
             onboardingComplete = prefs.getBoolean("onboarding_complete", false),
@@ -82,7 +83,7 @@ class SettingsRepository(context: Context) {
             systemPrompt = prefs.getString("system_prompt", AppSettings.DEFAULT_SYSTEM_PROMPT)
                 ?: AppSettings.DEFAULT_SYSTEM_PROMPT,
             maxSteps = prefs.getInt("max_steps", 15),
-            stepDelayMs = prefs.getInt("step_delay_ms", 900),
+            stepDelayMs = prefs.getInt("step_delay_ms", 400),
             confirmSensitiveActions = prefs.getBoolean("confirm_sensitive", true),
             alwaysOnListening = prefs.getBoolean("always_on_listening", false),
             airGesturesEnabled = prefs.getBoolean("air_gestures_enabled", false),

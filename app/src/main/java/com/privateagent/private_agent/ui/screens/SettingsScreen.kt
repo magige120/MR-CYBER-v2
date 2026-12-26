@@ -49,11 +49,13 @@ import com.privateagent.private_agent.ui.theme.JarvisColors
 @Composable
 fun SettingsScreen(
     settings: AppSettings,
+    userEmail: String? = null,
     onBack: () -> Unit,
     onOpenJarvisSettings: () -> Unit,
     onOpenPermissions: () -> Unit,
     onSelectProvider: (String) -> Unit,
-    onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit
+    onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit,
+    onSignOut: () -> Unit = {}
 ) {
     LiquidGlassScaffold {
         Column(modifier = Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
@@ -73,6 +75,30 @@ fun SettingsScreen(
                     .padding(horizontal = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
+                if (!userEmail.isNullOrBlank()) {
+                    GlassCard(
+                        modifier = Modifier.fillMaxWidth(),
+                        borderColor = JarvisColors.ArcCyan.copy(alpha = 0.45f)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Firebase Cloud Sync Active", style = MaterialTheme.typography.titleSmall, color = JarvisColors.Emerald)
+                                Text(userEmail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            androidx.compose.material3.OutlinedButton(
+                                onClick = onSignOut,
+                                modifier = Modifier.testTag("sign_out_button")
+                            ) {
+                                Text("Sign Out")
+                            }
+                        }
+                    }
+                }
+
                 // Quick links to JARVIS Settings & Permissions
                 GlassCard(
                     modifier = Modifier.fillMaxWidth().testTag("open_jarvis_settings_card"),
