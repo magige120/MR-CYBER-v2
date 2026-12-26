@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">JARVIS</string>
+    <string name="accessibility_service_label">JARVIS Agent Accessibility</string>
+    <string name="accessibility_service_description">Reads the screen hierarchy and performs gestures (tap, swipe, scroll, type) when you ask JARVIS to automate tasks on your device.</string>
+    <string name="notification_listener_label">JARVIS Email &amp; Message Triage</string>
+    <string name="cd_open_drawer">Open navigation drawer</string>
+    <string name="cd_open_settings">Open settings</string>
+    <string name="cd_send_message">Send message</string>
+    <string name="cd_voice_input">Toggle voice input</string>
+    <string name="cd_stop_task">Stop active task</string>
+    <string name="cd_jarvis_hologram">JARVIS hologram interface. Tap to speak, double-tap to recenter.</string>
+    <string name="cd_arc_reactor">Arc Reactor core. Tap to speak, double-tap to recenter.</string>
+</resources>

@@ -1,0 +1,490 @@
+package com.privateagent.private_agent.services
+
+import android.Manifest
+import android.app.ActivityManager
+import android.app.usage.UsageStatsManager
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageManager
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import android.hardware.camera2.CameraManager
+import android.media.AudioManager
+import android.os.BatteryManager
+import android.os.Bundle
+import android.os.Environment
+import android.os.PowerManager
+import android.os.StatFs
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
+import android.provider.AlarmClock
+import android.provider.Settings
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
+import androidx.core.content.ContextCompat
+import com.privateagent.private_agent.data.model.ChargingTelemetry
+import com.privateagent.private_agent.data.model.VoicePreset
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import java.io.File
+import java.util.Locale
+import java.util.UUID
+import kotlin.math.sqrt
+
+class NativeHardwareController(private val context: Context) : SensorEventListener {
+
+    private val sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+    private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+    private val cameraManager = context.getSystemService(Context.CAMERA_SERVICE) as? CameraManager
+
+    private var tts: TextToSpeech? = null
+    private var ttsReady = false
+    private var speechRecognizer: SpeechRecognizer? = null
+    private var isFlashOn = false
+
+    private var airGesturesActive = false
+    private var sentryActive = false
+    private var lastNearTs = 0L
+    private var lastWaveTs = 0L
+    private var nearStartTs = 0L
+    private var lastSentryTriggerTs = 0L
+
+    private val _isListening = MutableStateFlow(false)
+    val isListening: StateFlow<Boolean> = _isListening.asStateFlow()
+
+    private val _isSpeaking = MutableStateFlow(false)
+    val isSpeaking: StateFlow<Boolean> = _isSpeaking.asStateFlow()
+
+    private val _soundLevel = MutableStateFlow(0f)
+    val soundLevel: StateFlow<Float> = _soundLevel.asStateFlow()
+
+    private val _partialTranscript = MutableStateFlow("")
+    val partialTranscript: StateFlow<String> = _partialTranscript.asStateFlow()
+
+    private val _lastAirGesture = MutableStateFlow<String?>(null)
+    val lastAirGesture: StateFlow<String?> = _lastAirGesture.asStateFlow()
+
+    private val _chargingTelemetry = MutableStateFlow(readBatteryTelemetry())
+    val chargingTelemetry: StateFlow<ChargingTelemetry> = _chargingTelemetry.asStateFlow()
+
+    private val _sentryAlertCount = MutableStateFlow(0)
+    val sentryAlertCount: StateFlow<Int> = _sentryAlertCount.asStateFlow()
+
+    var onSpeechFinal: ((String) -> Unit)? = null
+    var onAirGesture: ((String) -> Unit)? = null
+    var onSentryMotion: ((Float) -> Unit)? = null
+    var onChargingConnected: ((ChargingTelemetry) -> Unit)? = null
+
+    private val batteryReceiver = object : BroadcastReceiver() {
+        override fun onReceive(ctx: Context?, intent: Intent?) {
+            val prevCharging = _chargingTelemetry.value.isCharging
+            val next = readBatteryTelemetry()
+            _chargingTelemetry.value = next
+            if (intent?.action == Intent.ACTION_POWER_CONNECTED || (!prevCharging && next.isCharging)) {
+                onChargingConnected?.invoke(next)
+            }
+        }
+    }
+
+    init {
+        initTts()
+        runCatching {
+            val filter = IntentFilter().apply {
+                addAction(Intent.ACTION_BATTERY_CHANGED)
+                addAction(Intent.ACTION_POWER_CONNECTED)
+                addAction(Intent.ACTION_POWER_DISCONNECTED)
+            }
+            ContextCompat.registerReceiver(
+                context,
+                batteryReceiver,
+                filter,
+                ContextCompat.RECEIVER_NOT_EXPORTED
+            )
+        }
+    }
+
+    private fun initTts() {
+        tts = TextToSpeech(context.applicationContext) { status ->
+            ttsReady = status == TextToSpeech.SUCCESS
+            if (ttsReady) {
+                tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                    override fun onStart(utteranceId: String?) {
+                        _isSpeaking.value = true
+                    }
+
+                    override fun onDone(utteranceId: String?) {
+                        _isSpeaking.value = false
+                    }
+
+                    @Deprecated("Deprecated in Java")
+                    override fun onError(utteranceId: String?) {
+                        _isSpeaking.value = false
+                    }
+                })
+                applyVoicePreset(VoicePreset.RYAN_UK, 1.0f, 0.96f)
+            }
+        }
+    }
+
+    fun applyVoicePreset(preset: VoicePreset, rate: Float, pitch: Float) {
+        if (!ttsReady) return
+        val locale = Locale.forLanguageTag(preset.languageTag)
+        tts?.language = locale
+        tts?.setSpeechRate(rate.coerceIn(0.6f, 1.6f))
+        tts?.setPitch(pitch.coerceIn(0.6f, 1.4f))
+        // Pick matching gender-hinted local voice if available
+        val desiredMale = preset == VoicePreset.RYAN_UK || preset == VoicePreset.GUY_US
+        val voices = tts?.voices.orEmpty().filter {
+            it.locale.language == locale.language && it.locale.country == locale.country
+        }
+        val preferred = voices.firstOrNull { v ->
+            val n = v.name.lowercase()
+            if (desiredMale) n.contains("male") || n.contains("rjs") || n.contains("gbd")
+            else n.contains("female") || n.contains("gbc") || n.contains("ie")
+        } ?: voices.firstOrNull()
+        if (preferred != null) {
+            tts?.voice = preferred
+        }
+    }
+
+    fun speak(text: String) {
+        if (!ttsReady || text.isBlank()) return
+        val clean = text
+            .replace(Regex("[*_`#>]"), "")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        val params = Bundle()
+        tts?.speak(clean, TextToSpeech.QUEUE_FLUSH, params, UUID.randomUUID().toString())
+    }
+
+    fun stopSpeaking() {
+        tts?.stop()
+        _isSpeaking.value = false
+    }
+
+    fun hasAudioPermission(): Boolean =
+        ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+
+    fun startListening() {
+        if (!hasAudioPermission()) return
+        if (!SpeechRecognizer.isRecognitionAvailable(context)) return
+        stopSpeaking()
+        stopListening()
+
+        // Explicitly use standard createSpeechRecognizer (avoids OEM createOnDeviceSpeechRecognizer bug)
+        val recognizer = SpeechRecognizer.createSpeechRecognizer(context)
+        speechRecognizer = recognizer
+        recognizer.setRecognitionListener(object : RecognitionListener {
+            override fun onReadyForSpeech(params: Bundle?) {
+                _isListening.value = true
+                _partialTranscript.value = ""
+            }
+
+            override fun onBeginningOfSpeech() {}
+
+            override fun onRmsChanged(rmsdB: Float) {
+                _soundLevel.value = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)
+            }
+
+            override fun onBufferReceived(buffer: ByteArray?) {}
+
+            override fun onEndOfSpeech() {
+                _soundLevel.value = 0f
+            }
+
+            override fun onError(error: Int) {
+                _isListening.value = false
+                _soundLevel.value = 0f
+            }
+
+            override fun onResults(results: Bundle?) {
+                _isListening.value = false
+                _soundLevel.value = 0f
+                val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                    ?.firstOrNull()?.trim().orEmpty()
+                _partialTranscript.value = text
+                if (text.isNotBlank()) {
+                    onSpeechFinal?.invoke(text)
+                }
+            }
+
+            override fun onPartialResults(partialResults: Bundle?) {
+                val text = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                    ?.firstOrNull()?.trim().orEmpty()
+                if (text.isNotBlank()) {
+                    _partialTranscript.value = text
+                }
+            }
+
+            override fun onEvent(eventType: Int, params: Bundle?) {}
+        })
+
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+        }
+        runCatching { recognizer.startListening(intent) }
+    }
+
+    fun stopListening() {
+        runCatching {
+            speechRecognizer?.stopListening()
+            speechRecognizer?.cancel()
+            speechRecognizer?.destroy()
+        }
+        speechRecognizer = null
+        _isListening.value = false
+        _soundLevel.value = 0f
+    }
+
+    fun setAirGesturesEnabled(enabled: Boolean) {
+        airGesturesActive = enabled
+        val prox = sensorManager?.getDefaultSensor(Sensor.TYPE_PROXIMITY) ?: return
+        if (enabled) {
+            sensorManager.registerListener(this, prox, SensorManager.SENSOR_DELAY_UI)
+        } else {
+            sensorManager.unregisterListener(this, prox)
+        }
+    }
+
+    fun setSentryModeEnabled(enabled: Boolean) {
+        sentryActive = enabled
+        val accel = sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) ?: return
+        if (enabled) {
+            sensorManager.registerListener(this, accel, SensorManager.SENSOR_DELAY_NORMAL)
+        } else {
+            sensorManager.unregisterListener(this, accel)
+        }
+    }
+
+    override fun onSensorChanged(event: SensorEvent?) {
+        event ?: return
+        val now = System.currentTimeMillis()
+        when (event.sensor.type) {
+            Sensor.TYPE_PROXIMITY -> if (airGesturesActive) {
+                val dist = event.values.firstOrNull() ?: 10f
+                val maxRange = event.sensor.maximumRange.coerceAtLeast(1f)
+                val isNear = dist < (maxRange * 0.5f).coerceAtMost(4f)
+                if (isNear && nearStartTs == 0L) {
+                    nearStartTs = now
+                    lastNearTs = now
+                } else if (!isNear && nearStartTs > 0L) {
+                    val duration = now - nearStartTs
+                    nearStartTs = 0L
+                    val gesture = when {
+                        duration >= 700L -> "palm_hover"
+                        now - lastWaveTs in 120L..900L -> "double_wave"
+                        else -> "wave"
+                    }
+                    lastWaveTs = now
+                    _lastAirGesture.value = gesture
+                    hapticTick()
+                    onAirGesture?.invoke(gesture)
+                }
+            }
+            Sensor.TYPE_ACCELEROMETER -> if (sentryActive) {
+                val x = event.values[0]
+                val y = event.values[1]
+                val z = event.values[2]
+                val magnitude = sqrt(x * x + y * y + z * z)
+                val delta = kotlin.math.abs(magnitude - SensorManager.GRAVITY_EARTH)
+                if (delta > 3.6f && now - lastSentryTriggerTs > 5000L) {
+                    lastSentryTriggerTs = now
+                    _sentryAlertCount.value += 1
+                    hapticTick()
+                    onSentryMotion?.invoke(delta)
+                }
+            }
+        }
+    }
+
+    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+
+    fun toggleTorch(enable: Boolean? = null): Boolean {
+        return runCatching {
+            val id = cameraManager?.cameraIdList?.firstOrNull() ?: return false
+            val target = enable ?: !isFlashOn
+            cameraManager.setTorchMode(id, target)
+            isFlashOn = target
+            target
+        }.getOrDefault(isFlashOn)
+    }
+
+    fun isTorchOn(): Boolean = isFlashOn
+
+    fun setMediaVolumePercent(percent: Int): Int {
+        val am = audioManager ?: return 0
+        val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+        val target = ((percent.coerceIn(0, 100) / 100f) * max).toInt()
+        am.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
+        return (target * 100f / max.coerceAtLeast(1)).toInt()
+    }
+
+    fun getMediaVolumePercent(): Int {
+        val am = audioManager ?: return 0
+        val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+        val cur = am.getStreamVolume(AudioManager.STREAM_MUSIC)
+        return ((cur * 100f) / max).toInt()
+    }
+
+    fun setAlarm(hour: Int, minute: Int, label: String): Boolean {
+        return runCatching {
+            val intent = Intent(AlarmClock.ACTION_SET_ALARM).apply {
+                putExtra(AlarmClock.EXTRA_HOUR, hour)
+                putExtra(AlarmClock.EXTRA_MINUTES, minute)
+                putExtra(AlarmClock.EXTRA_MESSAGE, label)
+                putExtra(AlarmClock.EXTRA_SKIP_UI, true)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+            true
+        }.getOrDefault(false)
+    }
+
+    fun launchAppByName(name: String): Boolean {
+        val pm = context.packageManager
+        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val apps = pm.queryIntentActivities(intent, 0)
+        val match = apps.firstOrNull {
+            it.loadLabel(pm).toString().contains(name, ignoreCase = true) ||
+                it.activityInfo.packageName.contains(name, ignoreCase = true)
+        } ?: return false
+        val launch = pm.getLaunchIntentForPackage(match.activityInfo.packageName) ?: return false
+        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        context.startActivity(launch)
+        return true
+    }
+
+    fun readBatteryTelemetry(): ChargingTelemetry {
+        val i = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        val level = i?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+        val scale = i?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
+        val pct = if (level >= 0 && scale > 0) (level * 100) / scale else 0
+        val status = i?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
+        val charging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
+            status == BatteryManager.BATTERY_STATUS_FULL
+        val plugged = i?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0
+        val source = when (plugged) {
+            BatteryManager.BATTERY_PLUGGED_AC -> "AC Fast Charge"
+            BatteryManager.BATTERY_PLUGGED_USB -> "USB"
+            BatteryManager.BATTERY_PLUGGED_WIRELESS -> "Wireless Coil"
+            else -> "Battery"
+        }
+        val tempC = (i?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) ?: 0) / 10f
+        val voltageMv = i?.getIntExtra(BatteryManager.EXTRA_VOLTAGE, 0) ?: 0
+        val bm = context.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
+        val currentUa = bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW) ?: 0
+        val watts = if (charging && voltageMv > 0 && currentUa != 0) {
+            kotlin.math.abs((voltageMv / 1000f) * (currentUa / 1_000_000f))
+        } else if (charging) {
+            if (source.contains("AC")) 18.0f else if (source.contains("Wireless")) 12.0f else 5.0f
+        } else 0f
+        val health = when (i?.getIntExtra(BatteryManager.EXTRA_HEALTH, 0)) {
+            BatteryManager.BATTERY_HEALTH_GOOD -> "Nominal"
+            BatteryManager.BATTERY_HEALTH_OVERHEAT -> "Overheat"
+            BatteryManager.BATTERY_HEALTH_COLD -> "Cold"
+            else -> "Good"
+        }
+        return ChargingTelemetry(
+            isCharging = charging,
+            batteryPercent = pct,
+            temperatureC = tempC,
+            voltageMv = voltageMv,
+            powerSource = source,
+            health = health,
+            wattageEstimate = watts
+        )
+    }
+
+    fun getDiagnosticsSummary(): String {
+        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+        val memInfo = ActivityManager.MemoryInfo()
+        am?.getMemoryInfo(memInfo)
+        val totalRamGb = memInfo.totalMem / (1024f * 1024f * 1024f)
+        val freeRamGb = memInfo.availMem / (1024f * 1024f * 1024f)
+
+        val stat = StatFs(Environment.getDataDirectory().path)
+        val freeStorageGb = stat.availableBytes / (1024f * 1024f * 1024f)
+        val totalStorageGb = stat.totalBytes / (1024f * 1024f * 1024f)
+        val battery = readBatteryTelemetry()
+        val vol = getMediaVolumePercent()
+        val a11y = AgentAccessibilityService.isConnected.value
+        val notif = InboxNotificationListenerService.isConnected.value
+
+        return buildString {
+            appendLine("Battery: ${battery.batteryPercent}% (${battery.powerSource}, ${"%.1f".format(battery.temperatureC)}°C, ${battery.health})")
+            appendLine("RAM: ${"%.1f".format(freeRamGb)} GB free / ${"%.1f".format(totalRamGb)} GB total")
+            appendLine("Storage: ${"%.1f".format(freeStorageGb)} GB free / ${"%.1f".format(totalStorageGb)} GB total")
+            appendLine("Media Volume: $vol% | Torch: ${if (isFlashOn) "ON" else "OFF"}")
+            appendLine("Accessibility: ${if (a11y) "Active" else "Off"} | Inbox Listener: ${if (notif) "Active" else "Off"}")
+        }.trim()
+    }
+
+    fun getTopUsedAppsSummary(): String {
+        val usm = context.getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager
+            ?: return "Usage stats unavailable."
+        val end = System.currentTimeMillis()
+        val start = end - 24L * 60L * 60L * 1000L
+        val stats = runCatching {
+            usm.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, start, end)
+        }.getOrDefault(emptyList())
+        val top = stats
+            .filter { it.totalTimeInForeground > 60_000L }
+            .sortedByDescending { it.totalTimeInForeground }
+            .take(5)
+        if (top.isEmpty()) return "Grant Usage Access in Settings to view screen time breakdown."
+        val pm = context.packageManager
+        return top.joinToString("\n") { s ->
+            val label = runCatching {
+                pm.getApplicationLabel(pm.getApplicationInfo(s.packageName, 0)).toString()
+            }.getOrDefault(s.packageName.substringAfterLast('.'))
+            val mins = s.totalTimeInForeground / 60_000L
+            "• $label — ${mins}m"
+        }
+    }
+
+    fun saveNoteToAppStorage(fileName: String, content: String): String {
+        val safeName = fileName.replace(Regex("[^a-zA-Z0-9._-]"), "_").ifBlank { "jarvis_note.txt" }
+        val dir = File(context.filesDir, "notes").apply { mkdirs() }
+        val file = File(dir, safeName)
+        file.writeText(content)
+        return file.absolutePath
+    }
+
+    fun isBatteryOptimizationIgnored(): Boolean {
+        val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return false
+        return pm.isIgnoringBatteryOptimizations(context.packageName)
+    }
+
+    fun canDrawOverlays(): Boolean = Settings.canDrawOverlays(context)
+
+    fun hapticTick() {
+        runCatching {
+            val vib = if (android.os.Build.VERSION.SDK_INT >= 31) {
+                (context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager)?.defaultVibrator
+            } else {
+                @Suppress("DEPRECATION")
+                context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+            }
+            vib?.vibrate(VibrationEffect.createOneShot(32L, VibrationEffect.DEFAULT_AMPLITUDE))
+        }
+    }
+
+    fun release() {
+        stopListening()
+        runCatching { context.unregisterReceiver(batteryReceiver) }
+        sensorManager?.unregisterListener(this)
+        tts?.shutdown()
+    }
+}

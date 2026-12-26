@@ -1,0 +1,6 @@
+{
+  "name": "JARVIS",
+  "description": "Private on-device Android AI assistant with Liquid Glass HUD, voice interaction, screen automation via AccessibilityService, productivity suite, diagnostics, and smart-home controls.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
