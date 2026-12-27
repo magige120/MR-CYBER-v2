@@ -74,6 +74,10 @@ dependencies {
     // Firebase Kotlin Coroutines
     implementation(libs.kotlinx.coroutines.play.services)
 
+    // Firebase App Check
+    implementation(libs.firebase.appcheck.debug)
+    implementation(libs.firebase.appcheck.recaptcha)
+
     // Google Credential Manager
     implementation(libs.androidx.credentials)
     implementation(libs.androidx.credentials.play.services)
