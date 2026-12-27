@@ -1,6 +1,5 @@
 package com.privateagent.private_agent.ui.screens
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -150,7 +149,7 @@ fun SettingsScreen(
 
                 // AI Provider
                 GlassCard(modifier = Modifier.fillMaxWidth()) {
-                    Text("AI Provider (OpenAI-Compatible)", style = MaterialTheme.typography.titleMedium)
+                    Text("AI Provider", style = MaterialTheme.typography.titleMedium)
                     Spacer(Modifier.height(10.dp))
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         AiProviderPreset.presets.chunked(2).forEach { row ->
@@ -168,10 +167,16 @@ fun SettingsScreen(
                         }
                     }
                     Spacer(Modifier.height(12.dp))
+                    val isFirebaseAi = settings.providerId == "firebase_ai"
                     OutlinedTextField(
                         value = settings.apiKey,
                         onValueChange = { v -> onUpdateSettings { it.copy(apiKey = v) } },
-                        label = { Text("API Key") },
+                        label = {
+                            Text(if (isFirebaseAi) "API Key (not required for Gemini)" else "API Key")
+                        },
+                        supportingText = if (isFirebaseAi) {
+                            { Text("No API key required for Gemini (Firebase AI).") }
+                        } else null,
                         singleLine = true,
                         visualTransformation = PasswordVisualTransformation(),
                         modifier = Modifier.fillMaxWidth().testTag("settings_api_key_input")
@@ -232,7 +237,7 @@ fun SettingsScreen(
                         title = "Step Delay",
                         valueLabel = "${settings.stepDelayMs} ms",
                         value = settings.stepDelayMs.toFloat(),
-                        valueRange = 300f..3000f,
+                        valueRange = 150f..3000f,
                         onValueChange = { v -> onUpdateSettings { it.copy(stepDelayMs = v.toInt()) } }
                     )
                     GlassSwitchRow(

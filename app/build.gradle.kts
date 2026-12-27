@@ -18,9 +18,23 @@ android {
         versionName = "1.1.0"
     }
 
+    val projectDebugKeystore = rootProject.file("debug.keystore")
+    signingConfigs {
+        if (projectDebugKeystore.exists()) {
+            create("debugConfig") {
+                storeFile = projectDebugKeystore
+                storePassword = "android"
+                keyAlias = "androiddebugkey"
+                keyPassword = "android"
+            }
+        }
+    }
+
     buildTypes {
         debug {
-            // Use Android's automatically generated debug signing key.
+            if (projectDebugKeystore.exists()) {
+                signingConfig = signingConfigs.getByName("debugConfig")
+            }
         }
 
         release {
@@ -63,22 +77,16 @@ dependencies {
     implementation(libs.androidx.navigation.compose)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.kotlinx.coroutines.android)
+    implementation(libs.kotlinx.coroutines.play.services)
     implementation(libs.okhttp)
 
-    // Firebase
     implementation(platform(libs.firebase.bom))
     implementation(libs.firebase.firestore)
     implementation(libs.firebase.auth)
     implementation(libs.firebase.ai)
-
-    // Firebase Kotlin Coroutines
-    implementation(libs.kotlinx.coroutines.play.services)
-
-    // Firebase App Check
-    implementation(libs.firebase.appcheck.debug)
     implementation(libs.firebase.appcheck.recaptcha)
+    implementation(libs.firebase.appcheck.debug)
 
-    // Google Credential Manager
     implementation(libs.androidx.credentials)
     implementation(libs.androidx.credentials.play.services)
     implementation(libs.googleid)

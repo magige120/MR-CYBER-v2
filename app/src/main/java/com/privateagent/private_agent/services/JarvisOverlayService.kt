@@ -9,13 +9,13 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
-import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.IBinder
 import android.provider.Settings
+import androidx.core.graphics.toColorInt
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
@@ -102,18 +102,16 @@ class JarvisOverlayService : Service() {
     }
 
     private fun ensureNotificationChannel() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
-            val channel = NotificationChannel(
-                CHANNEL_ID,
-                getString(R.string.overlay_notification_channel),
-                NotificationManager.IMPORTANCE_LOW
-            ).apply {
-                description = "Keeps JARVIS ready in the background with quick pop-up controls."
-                setShowBadge(false)
-            }
-            nm.createNotificationChannel(channel)
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+        val channel = NotificationChannel(
+            CHANNEL_ID,
+            getString(R.string.overlay_notification_channel),
+            NotificationManager.IMPORTANCE_LOW
+        ).apply {
+            description = "Keeps JARVIS ready in the background with quick pop-up controls."
+            setShowBadge(false)
         }
+        nm.createNotificationChannel(channel)
     }
 
     private fun buildNotification(): Notification {
@@ -190,8 +188,8 @@ class JarvisOverlayService : Service() {
         val bubbleFrame = FrameLayout(this).apply {
             val bg = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(Color.parseColor("#E6060D1A"))
-                setStroke((2 * density).toInt(), Color.parseColor("#CC00E5FF"))
+                setColor("#E6060D1A".toColorInt())
+                setStroke((2 * density).toInt(), "#CC00E5FF".toColorInt())
             }
             background = bg
             elevation = 12 * density
@@ -220,8 +218,8 @@ class JarvisOverlayService : Service() {
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = 18 * density
-                setColor(Color.parseColor("#EB0A1222"))
-                setStroke((1.2f * density).toInt(), Color.parseColor("#8800E5FF"))
+                setColor("#EB0A1222".toColorInt())
+                setStroke((1.2f * density).toInt(), "#8800E5FF".toColorInt())
             }
             elevation = 14 * density
             val hPad = (12 * density).toInt()
@@ -230,7 +228,7 @@ class JarvisOverlayService : Service() {
 
             addView(TextView(this@JarvisOverlayService).apply {
                 text = "J.A.R.V.I.S."
-                setTextColor(Color.parseColor("#00E5FF"))
+                setTextColor("#00E5FF".toColorInt())
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
                 typeface = Typeface.DEFAULT_BOLD
                 letterSpacing = 0.14f
@@ -269,12 +267,7 @@ class JarvisOverlayService : Service() {
             )
         )
 
-        val overlayType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-        } else {
-            @Suppress("DEPRECATION")
-            WindowManager.LayoutParams.TYPE_PHONE
-        }
+        val overlayType = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
 
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -393,7 +386,7 @@ class JarvisOverlayService : Service() {
         val density = resources.displayMetrics.density
         return TextView(this).apply {
             text = label
-            setTextColor(Color.parseColor(textHex))
+            setTextColor(textHex.toColorInt())
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
@@ -402,7 +395,7 @@ class JarvisOverlayService : Service() {
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = 12 * density
-                setColor(Color.parseColor(bgHex))
+                setColor(bgHex.toColorInt())
             }
             setOnClickListener { onClick() }
         }

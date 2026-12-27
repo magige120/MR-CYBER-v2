@@ -216,7 +216,11 @@ fun OpticalSolverDialog(
                     minLines = 3,
                     modifier = Modifier.fillMaxWidth()
                 )
-                Button(onClick = { onSolve(mode, text) }, modifier = Modifier.fillMaxWidth()) {
+                Button(
+                    onClick = { if (text.isNotBlank()) onSolve(mode, text) },
+                    enabled = text.isNotBlank(),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
                     Text("Solve with AI")
                 }
                 if (result != null) {

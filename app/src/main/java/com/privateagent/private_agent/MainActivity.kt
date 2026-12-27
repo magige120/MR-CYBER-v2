@@ -2,9 +2,9 @@ package com.privateagent.private_agent
 
 import android.app.Application
 import android.content.Intent
-import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
+import androidx.core.net.toUri
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -188,11 +188,13 @@ private fun AuthenticatedJarvisApp(uid: String, userEmail: String?, summonVoiceC
     var showRadar by remember { mutableStateOf(false) }
     var showNetworkAudit by remember { mutableStateOf(false) }
 
+    var resumeTick by remember { mutableIntStateOf(0) }
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner, vm) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_START -> vm.setAppForeground(true)
+                Lifecycle.Event.ON_RESUME -> resumeTick += 1
                 Lifecycle.Event.ON_STOP -> vm.setAppForeground(false)
                 else -> Unit
             }
@@ -204,10 +206,12 @@ private fun AuthenticatedJarvisApp(uid: String, userEmail: String?, summonVoiceC
     val openOverlaySettings: () -> Unit = {
         runCatching {
             context.startActivity(
-                Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}"))
+                Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, "package:${context.packageName}".toUri())
             )
         }
     }
+    val canDrawOverlaysNow = remember(resumeTick) { vm.hardware.canDrawOverlays() }
+    val batteryOptIgnoredNow = remember(resumeTick) { vm.hardware.isBatteryOptimizationIgnored() }
     val floatingActive = settings.floatingCopilotEnabled && isBgServiceRunning
 
     LaunchedEffect(summonVoiceCount) {
@@ -340,7 +344,7 @@ private fun AuthenticatedJarvisApp(uid: String, userEmail: String?, summonVoiceC
                         vm.setStatusBanner("Flashlight ${if (on) "ON" else "OFF"}.")
                     },
                     floatingActive = floatingActive,
-                    canDrawOverlays = vm.hardware.canDrawOverlays(),
+                    canDrawOverlays = canDrawOverlaysNow,
                     onToggleFloating = { vm.toggleFloatingCopilot(openOverlaySettings) },
                     onRequestOverlayPermission = openOverlaySettings
                 )
@@ -349,8 +353,8 @@ private fun AuthenticatedJarvisApp(uid: String, userEmail: String?, summonVoiceC
                 PermissionsScreen(
                     isAccessibilityConnected = isA11yConnected,
                     isNotificationListenerConnected = isNotifConnected,
-                    isBatteryOptimizationIgnored = vm.hardware.isBatteryOptimizationIgnored(),
-                    canDrawOverlays = vm.hardware.canDrawOverlays(),
+                    isBatteryOptimizationIgnored = batteryOptIgnoredNow,
+                    canDrawOverlays = canDrawOverlaysNow,
                     onBack = { navController.popBackStack() }
                 )
             }

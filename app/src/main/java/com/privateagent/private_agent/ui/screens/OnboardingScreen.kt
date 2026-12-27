@@ -23,7 +23,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccessibilityNew
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material3.Button
@@ -43,7 +42,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -195,7 +193,7 @@ private fun WelcomePage() {
         )
         Spacer(Modifier.height(10.dp))
         Text(
-            text = "Your private on-device AI assistant combining voice HUD, screen automation, local productivity, and Stark-grade diagnostics.",
+            text = "Your personal AI assistant combining voice HUD, screen automation, cloud-synced productivity, and device diagnostics.",
             style = MaterialTheme.typography.bodyLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center
@@ -204,9 +202,9 @@ private fun WelcomePage() {
         GlassCard(modifier = Modifier.fillMaxWidth()) {
             Text("• 3 Modes: Agent, Chat, and Hologram HUD", style = MaterialTheme.typography.bodyMedium)
             Spacer(Modifier.height(6.dp))
-            Text("• Works with Gemini, OpenAI, DeepSeek, or local Ollama", style = MaterialTheme.typography.bodyMedium)
+            Text("• Built-in Gemini (Firebase AI) plus OpenAI, DeepSeek, or Ollama", style = MaterialTheme.typography.bodyMedium)
             Spacer(Modifier.height(6.dp))
-            Text("• All memory, tasks, and notes stay on your device", style = MaterialTheme.typography.bodyMedium)
+            Text("• Syncs securely to your Google account with Firebase", style = MaterialTheme.typography.bodyMedium)
         }
     }
 }
@@ -263,7 +261,7 @@ private fun ProviderPage(
         Text("AI Provider", style = MaterialTheme.typography.headlineMedium)
         Spacer(Modifier.height(6.dp))
         Text(
-            "Bring your own API key or choose Ollama (Local). You can change this anytime in Settings.",
+            "Gemini (Firebase AI) works out of the box with no API key. Or bring your own key for OpenAI, DeepSeek, or local Ollama.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -284,10 +282,15 @@ private fun ProviderPage(
             }
         }
         Spacer(Modifier.height(16.dp))
+        val keyLabel = when (selectedId) {
+            "firebase_ai" -> "API Key (not required for Gemini)"
+            "ollama" -> "API Key (optional for Ollama)"
+            else -> "API Key"
+        }
         OutlinedTextField(
             value = apiKey,
             onValueChange = onKeyChange,
-            label = { Text("API Key (optional for Ollama)") },
+            label = { Text(keyLabel) },
             singleLine = true,
             visualTransformation = PasswordVisualTransformation(),
             modifier = Modifier.fillMaxWidth().testTag("onboarding_api_key_input")
@@ -307,7 +310,7 @@ private fun PrivacyPage() {
         Text("Private by Design", style = MaterialTheme.typography.headlineMedium)
         Spacer(Modifier.height(10.dp))
         Text(
-            "No third-party cloud accounts required. Grant microphone, camera, or notification access only when you want voice, optical, or inbox triage features.",
+            "Signed in securely with Google to sync your tasks, notes, and history to your private cloud account. Grant microphone, camera, or notification access only when you want voice, optical, or inbox triage features.",
             style = MaterialTheme.typography.bodyLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center

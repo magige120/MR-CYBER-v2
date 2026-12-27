@@ -60,6 +60,7 @@ class AgentAccessibilityService : AccessibilityService() {
                     )
                 }
             }
+            else -> Unit
         }
     }
 

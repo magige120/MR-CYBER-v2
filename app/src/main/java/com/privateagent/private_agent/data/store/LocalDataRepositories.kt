@@ -2,6 +2,7 @@ package com.privateagent.private_agent.data.store
 
 import android.content.Context
 import android.content.SharedPreferences
+import androidx.core.content.edit
 import com.privateagent.private_agent.data.model.CalendarItem
 import com.privateagent.private_agent.data.model.JarvisWorkflow
 import com.privateagent.private_agent.data.model.MemoryFact
@@ -180,7 +181,7 @@ class LocalDataRepositories(context: Context) {
 
     private inline fun <reified T> saveList(key: String, list: List<T>) {
         val encoded = runCatching { storeJson.encodeToString(list) }.getOrDefault("[]")
-        prefs.edit().putString(key, encoded).apply()
+        prefs.edit { putString(key, encoded) }
     }
 
     private fun readHermesFile(name: String, fallback: String): String {
