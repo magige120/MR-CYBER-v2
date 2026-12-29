@@ -30,6 +30,7 @@ import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import androidx.core.content.ContextCompat
+import com.privateagent.private_agent.data.model.AssistantLanguage
 import com.privateagent.private_agent.data.model.ChargingTelemetry
 import com.privateagent.private_agent.data.model.VoicePreset
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -41,6 +42,8 @@ import java.util.UUID
 import kotlin.math.sqrt
 
 private val MARKDOWN_STRIP_REGEX = Regex("[*_`#>]")
+private val URL_STRIP_REGEX = Regex("https?://\\S+")
+private val EMOJI_STRIP_REGEX = Regex("[\\p{So}\\p{Cn}]+")
 private val WHITESPACE_REGEX = Regex("\\s+")
 
 class NativeHardwareController(private val context: Context) : SensorEventListener {
@@ -51,9 +54,30 @@ class NativeHardwareController(private val context: Context) : SensorEventListen
 
     private var tts: TextToSpeech? = null
     private var ttsReady = false
+    private var currentVoicePreset: VoicePreset = VoicePreset.RYAN_UK
+    private var currentRate: Float = 1.0f
+    private var currentPitch: Float = 0.96f
+    private var currentLanguage: AssistantLanguage = AssistantLanguage.AUTO
+    private var neuralSwahiliEnabled: Boolean = true
+    private var activeTtsLangTag: String? = null
     private var lastAppliedVoiceKey: Triple<VoicePreset, Float, Float>? = null
     private var speechRecognizer: SpeechRecognizer? = null
     private var isFlashOn = false
+
+    private val _swahiliVoiceAvailable = MutableStateFlow(false)
+    val swahiliVoiceAvailable: StateFlow<Boolean> = _swahiliVoiceAvailable.asStateFlow()
+
+    private val _activeSpeechEngine = MutableStateFlow("Gemini HD (Auto)")
+    val activeSpeechEngine: StateFlow<String> = _activeSpeechEngine.asStateFlow()
+
+    private val geminiTts = GeminiTtsPlayer(
+        onSpeakingChanged = { speaking ->
+            _isSpeaking.value = speaking
+        },
+        onEngineUsed = { label ->
+            _activeSpeechEngine.value = label
+        }
+    )
 
     private var airGesturesActive = false
     private var sentryActive = false
@@ -135,58 +159,191 @@ class NativeHardwareController(private val context: Context) : SensorEventListen
                         _isSpeaking.value = false
                     }
                 })
-                applyVoicePreset(VoicePreset.RYAN_UK, 1.0f, 0.96f)
+                refreshSwahiliVoiceAvailability()
+                applyVoicePreset(currentVoicePreset, currentRate, currentPitch)
             }
         }
     }
 
+    private fun refreshSwahiliVoiceAvailability() {
+        val engine = tts ?: return
+        val swKe = engine.isLanguageAvailable(Locale.forLanguageTag("sw-KE"))
+        val swTz = engine.isLanguageAvailable(Locale.forLanguageTag("sw-TZ"))
+        val swAny = engine.isLanguageAvailable(Locale.forLanguageTag("sw"))
+        val available = listOf(swKe, swTz, swAny).any {
+            it >= TextToSpeech.LANG_AVAILABLE
+        }
+        _swahiliVoiceAvailable.value = available
+    }
+
+    fun setAssistantLanguage(language: AssistantLanguage) {
+        currentLanguage = language
+        if (ttsReady) {
+            activeTtsLangTag = null
+            if (language == AssistantLanguage.SWAHILI) {
+                applyLocaleForSpeech(isSwahili = true)
+            } else {
+                applyLocaleForSpeech(isSwahili = false)
+            }
+        }
+    }
+
+    fun setNeuralSwahiliVoice(enabled: Boolean) {
+        neuralSwahiliEnabled = enabled
+        _activeSpeechEngine.value = if (enabled) {
+            "Gemini HD (Swahili)"
+        } else {
+            if (_swahiliVoiceAvailable.value) "Device TTS (Swahili)" else "Device TTS (No SW Pack)"
+        }
+    }
+
     fun applyVoicePreset(preset: VoicePreset, rate: Float, pitch: Float) {
+        currentVoicePreset = preset
+        currentRate = rate.coerceIn(0.6f, 1.6f)
+        currentPitch = pitch.coerceIn(0.6f, 1.4f)
         if (!ttsReady) return
-        val clampedRate = rate.coerceIn(0.6f, 1.6f)
-        val clampedPitch = pitch.coerceIn(0.6f, 1.4f)
-        val key = Triple(preset, clampedRate, clampedPitch)
+        val key = Triple(preset, currentRate, currentPitch)
         if (key == lastAppliedVoiceKey) return
         lastAppliedVoiceKey = key
+        activeTtsLangTag = null
+        val isSwPreset = preset.languageTag.startsWith("sw")
+        applyLocaleForSpeech(isSwahili = isSwPreset || currentLanguage == AssistantLanguage.SWAHILI)
+    }
 
-        val locale = Locale.forLanguageTag(preset.languageTag)
-        tts?.language = locale
-        tts?.setSpeechRate(clampedRate)
-        tts?.setPitch(clampedPitch)
-        val desiredMale = preset == VoicePreset.RYAN_UK || preset == VoicePreset.GUY_US
-        val voices = tts?.voices.orEmpty().filter {
-            it.locale.language == locale.language && it.locale.country == locale.country
+    private fun applyLocaleForSpeech(isSwahili: Boolean) {
+        val engine = tts ?: return
+        val targetTag = when {
+            isSwahili && currentVoicePreset.languageTag.startsWith("sw") -> currentVoicePreset.languageTag
+            isSwahili -> "sw-KE"
+            else -> currentVoicePreset.languageTag.takeUnless { it.startsWith("sw") } ?: "en-GB"
         }
-        val preferred = voices.firstOrNull { v ->
-            val n = v.name.lowercase()
-            if (desiredMale) n.contains("male") || n.contains("rjs") || n.contains("gbd")
-            else n.contains("female") || n.contains("gbc") || n.contains("ie")
-        } ?: voices.firstOrNull()
-        if (preferred != null) {
-            tts?.voice = preferred
+        if (activeTtsLangTag == targetTag) return
+
+        val desiredLocale = if (isSwahili) {
+            listOf(targetTag, "sw-KE", "sw-TZ", "sw")
+                .map { Locale.forLanguageTag(it) }
+                .firstOrNull { engine.isLanguageAvailable(it) >= TextToSpeech.LANG_AVAILABLE }
+                ?: Locale.forLanguageTag(targetTag)
+        } else {
+            Locale.forLanguageTag(targetTag)
+        }
+
+        val langRes = engine.setLanguage(desiredLocale)
+        // Slightly steadier rate for Swahili makes syllables crisper and easier to understand
+        val effectiveRate = if (isSwahili) (currentRate * 0.94f).coerceIn(0.6f, 1.4f) else currentRate
+        engine.setSpeechRate(effectiveRate)
+        engine.setPitch(currentPitch)
+
+        if (langRes >= TextToSpeech.LANG_AVAILABLE) {
+            val voices = engine.voices.orEmpty()
+            val countryMatch = voices.filter {
+                it.locale.language.equals(desiredLocale.language, ignoreCase = true) &&
+                    it.locale.country.equals(desiredLocale.country, ignoreCase = true)
+            }
+            val langMatch = countryMatch.ifEmpty {
+                voices.filter { it.locale.language.equals(desiredLocale.language, ignoreCase = true) }
+            }
+            val desiredMale = currentVoicePreset == VoicePreset.RYAN_UK ||
+                currentVoicePreset == VoicePreset.GUY_US ||
+                currentVoicePreset == VoicePreset.SWAHILI_KE ||
+                currentVoicePreset == VoicePreset.SWAHILI_TZ
+            val preferred = langMatch.sortedByDescending { v ->
+                var score = 0
+                if (!v.isNetworkConnectionRequired) score += 2
+                if (v.quality >= 400) score += 4
+                val n = v.name.lowercase()
+                if (desiredMale && (n.contains("male") || n.contains("rjs") || n.contains("gbd") || n.contains("swm") || n.contains("network"))) score += 1
+                if (!desiredMale && (n.contains("female") || n.contains("gbc") || n.contains("ie") || n.contains("swf"))) score += 1
+                score
+            }.firstOrNull()
+            if (preferred != null) {
+                engine.voice = preferred
+            }
+            activeTtsLangTag = targetTag
+        } else {
+            // Do not cache failed locale tags so fallback retries cleanly when voice packs are installed
+            activeTtsLangTag = null
         }
     }
 
-    private fun cleanForSpeech(text: String): String = text
-        .replace(MARKDOWN_STRIP_REGEX, "")
-        .replace(WHITESPACE_REGEX, " ")
-        .trim()
-
-    fun speak(text: String) {
-        if (!ttsReady || text.isBlank()) return
-        val clean = cleanForSpeech(text)
-        if (clean.isEmpty()) return
-        tts?.speak(clean, TextToSpeech.QUEUE_FLUSH, Bundle(), UUID.randomUUID().toString())
+    private fun cleanForSpeech(text: String, isSwahili: Boolean): String {
+        var cleaned = text
+            .replace(URL_STRIP_REGEX, "")
+            .replace(MARKDOWN_STRIP_REGEX, "")
+            .replace(EMOJI_STRIP_REGEX, "")
+        if (isSwahili) {
+            cleaned = normalizeSwahiliForSpeech(cleaned)
+        }
+        return cleaned.replace(WHITESPACE_REGEX, " ").trim()
     }
 
-    fun speakQueued(text: String, flushFirst: Boolean) {
-        if (!ttsReady || text.isBlank()) return
-        val clean = cleanForSpeech(text)
-        if (clean.isEmpty()) return
+    private fun speakDeviceTts(clean: String, isSwahili: Boolean, flushFirst: Boolean) {
+        if (!ttsReady || clean.isEmpty()) return
+        applyLocaleForSpeech(isSwahili)
+        _activeSpeechEngine.value = if (isSwahili) {
+            if (_swahiliVoiceAvailable.value) "Device TTS (Swahili)" else "Device TTS (Install SW Pack)"
+        } else {
+            "Device TTS (${currentVoicePreset.languageTag})"
+        }
         val mode = if (flushFirst) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
         tts?.speak(clean, mode, Bundle(), UUID.randomUUID().toString())
     }
 
+    fun speak(text: String, languageHintSwahili: Boolean? = null) {
+        if (text.isBlank()) return
+        val isSw = languageHintSwahili ?: (currentLanguage == AssistantLanguage.SWAHILI ||
+            (currentLanguage != AssistantLanguage.ENGLISH && looksLikeSwahili(text)))
+        val clean = cleanForSpeech(text, isSw)
+        if (clean.isEmpty()) return
+        if (isSw && neuralSwahiliEnabled) {
+            tts?.stop()
+            geminiTts.enqueue(
+                text = clean,
+                preset = currentVoicePreset,
+                isSwahili = true,
+                speechRate = currentRate,
+                flushFirst = true,
+                onFallback = { speakDeviceTts(clean, isSwahili = true, flushFirst = true) }
+            )
+        } else {
+            geminiTts.stop()
+            speakDeviceTts(clean, isSw, flushFirst = true)
+        }
+    }
+
+    fun speakQueued(text: String, flushFirst: Boolean, languageHintSwahili: Boolean? = null) {
+        if (text.isBlank()) return
+        val isSw = languageHintSwahili ?: (currentLanguage == AssistantLanguage.SWAHILI ||
+            (currentLanguage != AssistantLanguage.ENGLISH && looksLikeSwahili(text)))
+        val clean = cleanForSpeech(text, isSw)
+        if (clean.isEmpty()) return
+        if (isSw && neuralSwahiliEnabled) {
+            if (flushFirst) tts?.stop()
+            geminiTts.enqueue(
+                text = clean,
+                preset = currentVoicePreset,
+                isSwahili = true,
+                speechRate = currentRate,
+                flushFirst = flushFirst,
+                onFallback = { speakDeviceTts(clean, isSwahili = true, flushFirst = false) }
+            )
+        } else {
+            if (flushFirst) geminiTts.stop()
+            speakDeviceTts(clean, isSw, flushFirst = flushFirst)
+        }
+    }
+
+    fun openTtsSettings() {
+        runCatching {
+            val intent = Intent("com.android.settings.TTS_SETTINGS").apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+        }
+    }
+
     fun stopSpeaking() {
+        geminiTts.stop()
         tts?.stop()
         _isSpeaking.value = false
     }
@@ -250,13 +407,23 @@ class NativeHardwareController(private val context: Context) : SensorEventListen
             override fun onEvent(eventType: Int, params: Bundle?) {}
         })
 
+        val sttLangTag = when (currentLanguage) {
+            AssistantLanguage.SWAHILI -> if (currentVoicePreset.languageTag.startsWith("sw")) currentVoicePreset.languageTag else "sw-KE"
+            AssistantLanguage.ENGLISH -> if (currentVoicePreset.languageTag.startsWith("sw")) "en-GB" else currentVoicePreset.languageTag
+            AssistantLanguage.AUTO -> if (currentVoicePreset.languageTag.startsWith("sw")) currentVoicePreset.languageTag else null
+        }
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+            if (sttLangTag != null) {
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, sttLangTag)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, sttLangTag)
+                putExtra(RecognizerIntent.EXTRA_ONLY_RETURN_LANGUAGE_PREFERENCE, false)
+            }
             // Shorten silence wait so commands finalize promptly after the user stops speaking
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1100L)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 850L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1200L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 900L)
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 400L)
         }
         runCatching { recognizer.startListening(intent) }
@@ -511,8 +678,33 @@ class NativeHardwareController(private val context: Context) : SensorEventListen
         }
     }
 
+    fun getDiagnosticsSummarySwahili(): String {
+        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+        val memInfo = ActivityManager.MemoryInfo()
+        am?.getMemoryInfo(memInfo)
+        val totalRamGb = memInfo.totalMem / (1024f * 1024f * 1024f)
+        val freeRamGb = memInfo.availMem / (1024f * 1024f * 1024f)
+        val stat = StatFs(Environment.getDataDirectory().path)
+        val freeStorageGb = stat.availableBytes / (1024f * 1024f * 1024f)
+        val battery = readBatteryTelemetry()
+        val vol = getMediaVolumePercent()
+        val torchText = if (isFlashOn) "imewashwa" else "imezimwa"
+        val powerText = when (battery.powerSource) {
+            "AC Fast Charge" -> "chaji ya haraka"
+            "USB" -> "kebo ya USB"
+            "Wireless Coil" -> "chaji isiyo na waya"
+            else -> "betri"
+        }
+        return "Hali ya simu iko vizuri. Betri ipo asilimia ${battery.batteryPercent} kupitia $powerText, " +
+            "na joto ni nyuzi ${"%.1f".format(battery.temperatureC)}. " +
+            "Kumbukumbu ya RAM iliyobaki ni gigabaiti ${"%.1f".format(freeRamGb)} kati ya ${"%.1f".format(totalRamGb)}, " +
+            "na nafasi ya kuhifadhi iliyobaki ni gigabaiti ${"%.1f".format(freeStorageGb)}. " +
+            "Sauti ipo asilimia $vol, na tochi $torchText."
+    }
+
     fun release() {
         stopListening()
+        geminiTts.release()
         runCatching { context.unregisterReceiver(batteryReceiver) }
         sensorManager?.unregisterListener(this)
         tts?.shutdown()

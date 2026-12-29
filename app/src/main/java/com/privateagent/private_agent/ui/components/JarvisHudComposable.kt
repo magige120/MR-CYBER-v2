@@ -144,13 +144,38 @@ fun JarvisHudComposable(
         if (style == JarvisScreenStyle.ARC_REACTOR) R.string.cd_arc_reactor else R.string.cd_jarvis_hologram
     )
 
-    Column(
+    Box(
         modifier = modifier
             .fillMaxSize()
             .background(JarvisColors.PureBlack)
-            .padding(horizontal = 16.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
     ) {
+        // Atmospheric hooded cyber sentinel + globe softly blended behind HUD rings
+        Image(
+            painter = painterResource(R.drawable.img_cyber_auth_bg_1798571934909),
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            alignment = Alignment.TopCenter,
+            modifier = Modifier.fillMaxSize().alpha(0.32f)
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        0.0f to Color(0xCC01050D),
+                        0.45f to Color(0x6601050D),
+                        0.78f to Color(0xBA01040B),
+                        1.0f to Color(0xF001040B)
+                    )
+                )
+        )
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
         // Top HUD telemetry bar
         Row(
             modifier = Modifier
@@ -349,20 +374,21 @@ fun JarvisHudComposable(
             }
         }
 
-        // Subtitle / live caption bar
-        GlassCard(
+        // Subtitle / live caption bar in glowing chamfered cyber frame
+        CyberFrameCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(bottom = 12.dp),
-            borderColor = auraColor.copy(alpha = 0.42f),
-            cornerRadius = 18.dp
+            accentColor = auraColor,
+            cut = 14.dp,
+            padding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 14.dp)
         ) {
             Text(
                 text = if (visualState == JarvisVisualState.LISTENING && partialTranscript.isNotBlank()) {
                     partialTranscript
                 } else caption,
                 style = MaterialTheme.typography.bodyMedium,
-                color = JarvisColors.Slate100,
+                color = JarvisColors.Slate50,
                 textAlign = TextAlign.Center,
                 maxLines = 3,
                 overflow = TextOverflow.Ellipsis,
@@ -372,7 +398,7 @@ fun JarvisHudComposable(
             Text(
                 text = "Tap core to speak • Drag to move • Double-tap to recenter",
                 style = MaterialTheme.typography.labelSmall,
-                color = JarvisColors.Slate500,
+                color = JarvisColors.Slate400,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -400,6 +426,7 @@ fun JarvisHudComposable(
             )
             HudActionPod("MACRO", Icons.Rounded.FiberManualRecord, macroRecording, JarvisColors.CrimsonSoft, onToggleMacro)
         }
+        }
     }
 }
 
@@ -416,9 +443,12 @@ private fun HudActionPod(
             .heightIn(min = 48.dp)
             .clickable(onClick = onClick)
             .testTag("hud_pod_${label.lowercase().replace(' ', '_')}"),
-        shape = RoundedCornerShape(16.dp),
-        color = if (active) accent.copy(alpha = 0.22f) else Color(0xCC0D1524),
-        border = BorderStroke(1.dp, if (active) accent else Color.White.copy(alpha = 0.14f))
+        shape = RoundedCornerShape(14.dp),
+        color = if (active) accent.copy(alpha = 0.28f) else JarvisColors.CyberPanel,
+        border = BorderStroke(
+            1.dp,
+            if (active) JarvisColors.CyberIce else JarvisColors.ArcCyan.copy(alpha = 0.34f)
+        )
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),

@@ -17,6 +17,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.CenterFocusStrong
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Hearing
@@ -24,6 +25,8 @@ import androidx.compose.material.icons.rounded.NetworkCheck
 import androidx.compose.material.icons.rounded.PanTool
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.Radar
+import androidx.compose.material.icons.rounded.RecordVoiceOver
+import androidx.compose.material.icons.rounded.ScreenshotMonitor
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material3.Button
@@ -47,6 +50,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import com.privateagent.private_agent.data.model.AssistantLanguage
 import com.privateagent.private_agent.data.model.JarvisScreenStyle
 import com.privateagent.private_agent.data.model.JarvisWorkflow
 import com.privateagent.private_agent.data.model.MemoryFact
@@ -81,12 +85,17 @@ fun JarvisSettingsScreen(
     onResetHermes: () -> Unit,
     onOpenPolyglot: () -> Unit,
     onOpenOptical: () -> Unit,
+    onOpenCameraVision: () -> Unit,
+    onAnalyzeScreenPopup: () -> Unit,
     onOpenRadar: () -> Unit,
     onOpenNetworkAudit: () -> Unit,
     onOpenCharging: () -> Unit,
     onTriggerCodeBlack: () -> Unit,
     onTestDiagnostics: () -> Unit,
     onToggleTorch: () -> Unit,
+    swahiliVoiceAvailable: Boolean,
+    activeSpeechEngine: String,
+    onOpenTtsSettings: () -> Unit,
     floatingActive: Boolean,
     canDrawOverlays: Boolean,
     onToggleFloating: () -> Unit,
@@ -166,6 +175,62 @@ fun JarvisSettingsScreen(
                         onCheckedChange = { c -> onUpdateSettings { it.copy(proactiveVoiceEnabled = c) } }
                     )
                     Spacer(Modifier.height(6.dp))
+                    Text("Language / Lugha (Clear Kiswahili & English)", style = MaterialTheme.typography.labelLarge)
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        AssistantLanguage.entries.forEach { lang ->
+                            GlassPill(
+                                label = lang.label,
+                                selected = settings.assistantLanguage == lang,
+                                onClick = {
+                                    onUpdateSettings { cur ->
+                                        val nextPreset = if (lang == AssistantLanguage.SWAHILI && !cur.voicePreset.languageTag.startsWith("sw")) {
+                                            VoicePreset.SWAHILI_KE
+                                        } else cur.voicePreset
+                                        cur.copy(assistantLanguage = lang, voicePreset = nextPreset)
+                                    }
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    GlassSwitchRow(
+                        title = "Neural Swahili Voice (Gemini HD)",
+                        subtitle = "Natural East African Kiswahili voice powered by Gemini TTS (falls back to device TTS offline)",
+                        icon = Icons.Rounded.RecordVoiceOver,
+                        accentColor = JarvisColors.Emerald,
+                        checked = settings.neuralSwahiliVoice,
+                        onCheckedChange = { c -> onUpdateSettings { it.copy(neuralSwahiliVoice = c) } }
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = buildString {
+                            append("Active voice engine: $activeSpeechEngine. ")
+                            if (settings.neuralSwahiliVoice) {
+                                append(
+                                    if (swahiliVoiceAvailable) "Offline Swahili pack also ready."
+                                    else "Offline backup: install Swahili pack in TTS Voices."
+                                )
+                            } else {
+                                append(
+                                    if (swahiliVoiceAvailable) "Device Swahili TTS voice ready."
+                                    else "Tip: Enable Gemini HD or install Kiswahili in TTS Voices."
+                                )
+                            }
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (settings.neuralSwahiliVoice || swahiliVoiceAvailable) JarvisColors.Emerald else JarvisColors.Warning
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    GlassSwitchRow(
+                        title = "Camera Gesture Actions",
+                        subtitle = "Open palm silences voice, peace sign toggles flashlight, wave triggers feedback",
+                        icon = Icons.Rounded.CameraAlt,
+                        checked = settings.cameraGestureActions,
+                        onCheckedChange = { c -> onUpdateSettings { it.copy(cameraGestureActions = c) } }
+                    )
+                    Spacer(Modifier.height(6.dp))
                     Text("Voice Preset (Android TTS)", style = MaterialTheme.typography.labelLarge)
                     Spacer(Modifier.height(8.dp))
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -196,8 +261,13 @@ fun JarvisSettingsScreen(
                         valueRange = 0.75f..1.25f,
                         onValueChange = { v -> onUpdateSettings { it.copy(speechPitch = v) } }
                     )
-                    OutlinedButton(onClick = onTestVoice, modifier = Modifier.fillMaxWidth()) {
-                        Text("Test Voice Output")
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = onTestVoice, modifier = Modifier.weight(1f)) {
+                            Text("Test Voice")
+                        }
+                        OutlinedButton(onClick = onOpenTtsSettings, modifier = Modifier.weight(1f)) {
+                            Text("TTS Voices")
+                        }
                     }
                 }
 
@@ -253,6 +323,11 @@ fun JarvisSettingsScreen(
                 GlassCard(modifier = Modifier.fillMaxWidth()) {
                     Text("Stark Superpowers", style = MaterialTheme.typography.titleMedium)
                     Spacer(Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        GlassPill("Camera Vision", icon = Icons.Rounded.CameraAlt, onClick = onOpenCameraVision, modifier = Modifier.weight(1f))
+                        GlassPill("See Screen", icon = Icons.Rounded.ScreenshotMonitor, onClick = onAnalyzeScreenPopup, modifier = Modifier.weight(1f))
+                    }
+                    Spacer(Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         GlassPill("Polyglot", icon = Icons.Rounded.Translate, onClick = onOpenPolyglot, modifier = Modifier.weight(1f))
                         GlassPill("Optical", icon = Icons.Rounded.CenterFocusStrong, onClick = onOpenOptical, modifier = Modifier.weight(1f))

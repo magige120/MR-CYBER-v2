@@ -1,6 +1,8 @@
 package com.privateagent.private_agent.firebase
 
+import android.graphics.Bitmap
 import android.util.Log
+import androidx.core.graphics.scale
 import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
@@ -236,5 +238,51 @@ class FirebaseAiService {
             Log.e(TAG, "Firebase AI prompt failed", e)
             Result.failure(e)
         }
+    }
+
+    suspend fun analyzeVision(
+        bitmap: Bitmap?,
+        userPrompt: String,
+        systemPrompt: String? = null,
+        maxOutputTokens: Int = 768
+    ): Result<String> {
+        val scaled = bitmap?.let { downscaleForVision(it, maxDim = 1024) }
+        val payload = content {
+            if (scaled != null) {
+                image(scaled)
+            }
+            text(userPrompt)
+        }
+        val (primary, fallback) = resolveModels(systemPrompt, maxOutputTokens)
+        return try {
+            val reply = runWithFallback(primary, fallback) { model ->
+                val buffer = StringBuilder()
+                model.generateContentStream(payload).collect { chunk ->
+                    val delta = chunk.text
+                    if (!delta.isNullOrEmpty()) buffer.append(delta)
+                }
+                buffer.toString().trim()
+            }
+            if (reply.isNotBlank()) Result.success(reply)
+            else Result.failure(IllegalStateException("Gemini vision returned an empty response."))
+        } catch (e: TimeoutCancellationException) {
+            Log.e(TAG, "Firebase AI vision timed out", e)
+            Result.failure(IllegalStateException("Vision analysis timed out. Please try again."))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Firebase AI vision failed", e)
+            Result.failure(e)
+        }
+    }
+
+    private fun downscaleForVision(src: Bitmap, maxDim: Int): Bitmap {
+        val w = src.width
+        val h = src.height
+        if (w <= maxDim && h <= maxDim) return src
+        val ratio = maxDim.toFloat() / maxOf(w, h).coerceAtLeast(1)
+        val newW = (w * ratio).toInt().coerceAtLeast(1)
+        val newH = (h * ratio).toInt().coerceAtLeast(1)
+        return src.scale(newW, newH)
     }
 }

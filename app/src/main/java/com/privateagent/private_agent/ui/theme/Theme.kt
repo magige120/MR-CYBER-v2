@@ -13,8 +13,8 @@ import androidx.compose.ui.unit.dp
 private val DarkColorScheme = darkColorScheme(
     primary = JarvisColors.ArcCyan,
     onPrimary = JarvisColors.Slate950,
-    primaryContainer = Color(0xFF0A2E38),
-    onPrimaryContainer = JarvisColors.ArcCyan,
+    primaryContainer = Color(0xFF042240),
+    onPrimaryContainer = JarvisColors.CyberIce,
     secondary = JarvisColors.IndigoLight,
     onSecondary = JarvisColors.Slate950,
     secondaryContainer = JarvisColors.Slate800,
@@ -28,7 +28,7 @@ private val DarkColorScheme = darkColorScheme(
     surfaceVariant = JarvisColors.Slate800,
     onSurfaceVariant = JarvisColors.Slate400,
     outline = JarvisColors.Slate700,
-    outlineVariant = Color(0xFF1A2538),
+    outlineVariant = Color(0xFF0E2948),
     error = JarvisColors.Danger,
     onError = Color.White
 )

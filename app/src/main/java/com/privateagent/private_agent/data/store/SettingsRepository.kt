@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import androidx.core.content.edit
 import com.privateagent.private_agent.data.model.AiProviderPreset
 import com.privateagent.private_agent.data.model.AppMode
+import com.privateagent.private_agent.data.model.AssistantLanguage
 import com.privateagent.private_agent.data.model.JarvisScreenStyle
 import com.privateagent.private_agent.data.model.PersonalityArchetype
 import com.privateagent.private_agent.data.model.VoicePreset
@@ -33,9 +34,12 @@ data class AppSettings(
     val sentryModeEnabled: Boolean = false,
     val floatingCopilotEnabled: Boolean = false,
     val proactiveVoiceEnabled: Boolean = true,
+    val assistantLanguage: AssistantLanguage = AssistantLanguage.AUTO,
+    val neuralSwahiliVoice: Boolean = true,
     val voicePreset: VoicePreset = VoicePreset.RYAN_UK,
     val speechRate: Float = 1.0f,
     val speechPitch: Float = 0.96f,
+    val cameraGestureActions: Boolean = true,
     val personalityArchetype: PersonalityArchetype = PersonalityArchetype.CLASSIC_BUTLER,
     val formalityLevel: Float = 0.72f,
     val humorLevel: Float = 0.45f,
@@ -91,11 +95,16 @@ class SettingsRepository(context: Context) {
             sentryModeEnabled = prefs.getBoolean("sentry_mode_enabled", false),
             floatingCopilotEnabled = prefs.getBoolean("floating_copilot_enabled", false),
             proactiveVoiceEnabled = prefs.getBoolean("proactive_voice_enabled", true),
+            assistantLanguage = AssistantLanguage.fromId(
+                prefs.getString("assistant_language", AssistantLanguage.AUTO.id) ?: AssistantLanguage.AUTO.id
+            ),
+            neuralSwahiliVoice = prefs.getBoolean("neural_swahili_voice", true),
             voicePreset = VoicePreset.fromId(
                 prefs.getString("voice_preset", VoicePreset.RYAN_UK.id) ?: VoicePreset.RYAN_UK.id
             ),
             speechRate = prefs.getFloat("speech_rate", 1.0f),
             speechPitch = prefs.getFloat("speech_pitch", 0.96f),
+            cameraGestureActions = prefs.getBoolean("camera_gesture_actions", true),
             personalityArchetype = PersonalityArchetype.fromId(
                 prefs.getString("personality_archetype", PersonalityArchetype.CLASSIC_BUTLER.id)
                     ?: PersonalityArchetype.CLASSIC_BUTLER.id
@@ -154,9 +163,12 @@ class SettingsRepository(context: Context) {
             putBoolean("sentry_mode_enabled", s.sentryModeEnabled)
             putBoolean("floating_copilot_enabled", s.floatingCopilotEnabled)
             putBoolean("proactive_voice_enabled", s.proactiveVoiceEnabled)
+            putString("assistant_language", s.assistantLanguage.id)
+            putBoolean("neural_swahili_voice", s.neuralSwahiliVoice)
             putString("voice_preset", s.voicePreset.id)
             putFloat("speech_rate", s.speechRate)
             putFloat("speech_pitch", s.speechPitch)
+            putBoolean("camera_gesture_actions", s.cameraGestureActions)
             putString("personality_archetype", s.personalityArchetype.id)
             putFloat("formality_level", s.formalityLevel)
             putFloat("humor_level", s.humorLevel)

@@ -42,8 +42,8 @@ fun LiquidGlassModeSwitcher(
     modifier: Modifier = Modifier
 ) {
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.35f
-    val containerBg = if (isDark) Color(0xB309111E) else Color(0xE8F1F5F9)
-    val containerBorder = if (isDark) Color(0x3300E5FF) else JarvisColors.Slate200
+    val containerBg = if (isDark) Color(0xCC030D1D) else Color(0xE8F1F5F9)
+    val containerBorder = if (isDark) JarvisColors.ArcCyan.copy(alpha = 0.38f) else JarvisColors.Slate200
 
     Row(
         modifier = modifier
@@ -62,11 +62,11 @@ fun LiquidGlassModeSwitcher(
                 AppMode.JARVIS -> JarvisColors.ArcCyan
             }
             val bg by animateColorAsState(
-                targetValue = if (isSelected) accent.copy(alpha = if (isDark) 0.24f else 0.18f) else Color.Transparent,
+                targetValue = if (isSelected) accent.copy(alpha = if (isDark) 0.28f else 0.18f) else Color.Transparent,
                 label = "mode_bg"
             )
             val stroke by animateColorAsState(
-                targetValue = if (isSelected) accent.copy(alpha = 0.8f) else Color.Transparent,
+                targetValue = if (isSelected) JarvisColors.CyberIce.copy(alpha = 0.9f) else Color.Transparent,
                 label = "mode_stroke"
             )
             val icon = when (mode) {

@@ -45,6 +45,7 @@ import com.privateagent.private_agent.ui.dialogs.AirspaceRadarDialog
 import com.privateagent.private_agent.ui.dialogs.ArcReactorChargingDialog
 import com.privateagent.private_agent.ui.dialogs.BrainDumpDialog
 import com.privateagent.private_agent.ui.dialogs.CalendarDialog
+import com.privateagent.private_agent.ui.dialogs.CameraVisionDialog
 import com.privateagent.private_agent.ui.dialogs.MultiTaskDialog
 import com.privateagent.private_agent.ui.dialogs.NetworkAuditDialog
 import com.privateagent.private_agent.ui.dialogs.NotesDialog
@@ -71,6 +72,7 @@ import kotlinx.serialization.Serializable
 
 class MainActivity : ComponentActivity() {
     private val summonVoiceCount = mutableIntStateOf(0)
+    private val openCameraCount = mutableIntStateOf(0)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -79,7 +81,10 @@ class MainActivity : ComponentActivity() {
         handleSummonIntent(intent)
         enableEdgeToEdge()
         setContent {
-            AppRoot(summonVoiceCount = summonVoiceCount.intValue)
+            AppRoot(
+                summonVoiceCount = summonVoiceCount.intValue,
+                openCameraCount = openCameraCount.intValue
+            )
         }
     }
 
@@ -94,12 +99,22 @@ class MainActivity : ComponentActivity() {
             summonVoiceCount.intValue += 1
             intent.removeExtra(JarvisOverlayService.EXTRA_SUMMON_VOICE)
         }
+        if (intent?.getBooleanExtra(JarvisOverlayService.EXTRA_OPEN_CAMERA_VISION, false) == true) {
+            openCameraCount.intValue += 1
+            intent.removeExtra(JarvisOverlayService.EXTRA_OPEN_CAMERA_VISION)
+        }
     }
 }
 
 @Composable
-private fun AppRoot(summonVoiceCount: Int) {
+private fun AppRoot(summonVoiceCount: Int, openCameraCount: Int) {
     var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
+    var showSplash by remember { mutableStateOf(true) }
+
+    LaunchedEffect(Unit) {
+        kotlinx.coroutines.delay(1450L)
+        showSplash = false
+    }
 
     DisposableEffect(Unit) {
         val listener = FirebaseAuth.AuthStateListener { auth ->
@@ -109,7 +124,11 @@ private fun AppRoot(summonVoiceCount: Int) {
         onDispose { Firebase.auth.removeAuthStateListener(listener) }
     }
 
-    if (currentUser == null) {
+    if (showSplash) {
+        JarvisTheme(forceDark = true) {
+            com.privateagent.private_agent.ui.screens.CyberSplashScreen()
+        }
+    } else if (currentUser == null) {
         JarvisTheme(forceDark = true) {
             AuthScreen(onAuthSuccess = { currentUser = Firebase.auth.currentUser })
         }
@@ -117,13 +136,23 @@ private fun AppRoot(summonVoiceCount: Int) {
         val uid = currentUser!!.uid
         val email = currentUser!!.email
         key(uid) {
-            AuthenticatedJarvisApp(uid = uid, userEmail = email, summonVoiceCount = summonVoiceCount)
+            AuthenticatedJarvisApp(
+                uid = uid,
+                userEmail = email,
+                summonVoiceCount = summonVoiceCount,
+                openCameraCount = openCameraCount
+            )
         }
     }
 }
 
 @Composable
-private fun AuthenticatedJarvisApp(uid: String, userEmail: String?, summonVoiceCount: Int) {
+private fun AuthenticatedJarvisApp(
+    uid: String,
+    userEmail: String?,
+    summonVoiceCount: Int,
+    openCameraCount: Int
+) {
     val context = LocalContext.current
     val app = context.applicationContext as Application
     val scope = rememberCoroutineScope()
@@ -177,6 +206,11 @@ private fun AuthenticatedJarvisApp(uid: String, userEmail: String?, summonVoiceC
     val opticalResult by vm.opticalResult.collectAsStateWithLifecycle()
     val radarState by vm.radarState.collectAsStateWithLifecycle()
     val networkAudit by vm.networkAudit.collectAsStateWithLifecycle()
+    val swahiliVoiceAvailable by vm.swahiliVoiceAvailable.collectAsStateWithLifecycle()
+    val activeSpeechEngine by vm.activeSpeechEngine.collectAsStateWithLifecycle()
+    val cameraVisionResult by vm.cameraVisionResult.collectAsStateWithLifecycle()
+    val cameraVisionLoading by vm.cameraVisionLoading.collectAsStateWithLifecycle()
+    val lastCameraGesture by vm.lastCameraGestureLabel.collectAsStateWithLifecycle()
 
     var showTodos by remember { mutableStateOf(false) }
     var showCalendar by remember { mutableStateOf(false) }
@@ -185,6 +219,7 @@ private fun AuthenticatedJarvisApp(uid: String, userEmail: String?, summonVoiceC
     var showMultiTask by remember { mutableStateOf(false) }
     var showPolyglot by remember { mutableStateOf(false) }
     var showOptical by remember { mutableStateOf(false) }
+    var showCameraVision by remember { mutableStateOf(false) }
     var showRadar by remember { mutableStateOf(false) }
     var showNetworkAudit by remember { mutableStateOf(false) }
 
@@ -217,6 +252,11 @@ private fun AuthenticatedJarvisApp(uid: String, userEmail: String?, summonVoiceC
     LaunchedEffect(summonVoiceCount) {
         if (summonVoiceCount > 0) {
             vm.summonVoiceFromBackground()
+        }
+    }
+    LaunchedEffect(openCameraCount) {
+        if (openCameraCount > 0) {
+            showCameraVision = true
         }
     }
 
@@ -279,6 +319,8 @@ private fun AuthenticatedJarvisApp(uid: String, userEmail: String?, summonVoiceC
                     onOpenNotes = { showNotes = true },
                     onOpenBrainDump = { showBrainDump = true },
                     onOpenMultiTask = { showMultiTask = true },
+                    onOpenCameraVision = { showCameraVision = true },
+                    onAnalyzeScreenPopup = { vm.analyzeCurrentScreen(popup = true, speakReply = true) },
                     onToggleAlwaysOn = { vm.toggleAlwaysOnListening() },
                     floatingActive = floatingActive,
                     onToggleFloating = { vm.toggleFloatingCopilot(openOverlaySettings) },
@@ -321,7 +363,22 @@ private fun AuthenticatedJarvisApp(uid: String, userEmail: String?, summonVoiceC
                     agentMd = agentMd,
                     onBack = { navController.popBackStack() },
                     onUpdateSettings = { vm.settingsRepo.update(it) },
-                    onTestVoice = { vm.hardware.speak("All systems nominal, ${settings.userName}. Ready for your command.") },
+                    onTestVoice = {
+                        val isSw = settings.assistantLanguage == com.privateagent.private_agent.data.model.AssistantLanguage.SWAHILI ||
+                            settings.voicePreset.languageTag.startsWith("sw")
+                        val phrase = if (isSw) {
+                            val name = settings.userName.takeIf { it.isNotBlank() && !it.equals("Sir", ignoreCase = true) } ?: "Rafiki"
+                            val cal = java.util.Calendar.getInstance()
+                            val swTime = com.privateagent.private_agent.services.formatSwahiliTime(
+                                cal.get(java.util.Calendar.HOUR_OF_DAY),
+                                cal.get(java.util.Calendar.MINUTE)
+                            )
+                            "Habari $name! Sasa ni $swTime. Mifumo yote inafanya kazi vizuri, na niko tayari kuzungumza nawe kwa Kiswahili fasaha na kilicho wazi."
+                        } else {
+                            "All systems nominal, ${settings.userName}. Ready for your command."
+                        }
+                        vm.hardware.speak(phrase, languageHintSwahili = isSw)
+                    },
                     onRunWorkflow = { vm.runWorkflow(it) },
                     onToggleWorkflow = { vm.dataRepo.toggleWorkflow(it) },
                     onDeleteMemory = { vm.deleteMemoryFact(it) },
@@ -334,6 +391,8 @@ private fun AuthenticatedJarvisApp(uid: String, userEmail: String?, summonVoiceC
                     },
                     onOpenPolyglot = { showPolyglot = true },
                     onOpenOptical = { showOptical = true },
+                    onOpenCameraVision = { showCameraVision = true },
+                    onAnalyzeScreenPopup = { vm.analyzeCurrentScreen(popup = true, speakReply = true) },
                     onOpenRadar = { showRadar = true },
                     onOpenNetworkAudit = { showNetworkAudit = true },
                     onOpenCharging = { vm.openChargingOverlay() },
@@ -343,6 +402,9 @@ private fun AuthenticatedJarvisApp(uid: String, userEmail: String?, summonVoiceC
                         val on = vm.hardware.toggleTorch()
                         vm.setStatusBanner("Flashlight ${if (on) "ON" else "OFF"}.")
                     },
+                    swahiliVoiceAvailable = swahiliVoiceAvailable,
+                    activeSpeechEngine = activeSpeechEngine,
+                    onOpenTtsSettings = { vm.hardware.openTtsSettings() },
                     floatingActive = floatingActive,
                     canDrawOverlays = canDrawOverlaysNow,
                     onToggleFloating = { vm.toggleFloatingCopilot(openOverlaySettings) },
@@ -423,6 +485,21 @@ private fun AuthenticatedJarvisApp(uid: String, userEmail: String?, summonVoiceC
                 result = opticalResult,
                 onSolve = { mode, txt -> vm.solveOpticalProblem(mode, txt) },
                 onDismiss = { showOptical = false }
+            )
+        }
+        if (showCameraVision) {
+            CameraVisionDialog(
+                language = settings.assistantLanguage,
+                isAnalyzing = cameraVisionLoading,
+                resultText = cameraVisionResult,
+                detectedGestureLabel = lastCameraGesture,
+                onAnalyzeFrame = { bmp, mode, q, popUp ->
+                    vm.analyzeCameraFrame(bmp, mode, customQuestion = q, popUpOnScreen = popUp, speakReply = true)
+                },
+                onSeeScreenPopup = { vm.analyzeCurrentScreen(popup = true, speakReply = true) },
+                onSpeakResult = { txt -> vm.hardware.speak(txt) },
+                onPopUpText = { title, body -> vm.showVisionPopup(title, body) },
+                onDismiss = { showCameraVision = false }
             )
         }
         if (showRadar) {

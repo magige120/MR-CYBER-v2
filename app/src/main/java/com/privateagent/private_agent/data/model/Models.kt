@@ -292,11 +292,35 @@ data class ProactiveSuggestion(
     val promptToRun: String
 )
 
+enum class AssistantLanguage(val id: String, val label: String, val localeTag: String) {
+    AUTO("auto", "Auto (EN/SW)", "en-GB"),
+    SWAHILI("sw", "Kiswahili", "sw-KE"),
+    ENGLISH("en", "English", "en-GB");
+
+    companion object {
+        fun fromId(id: String): AssistantLanguage =
+            entries.firstOrNull { it.id == id } ?: AUTO
+    }
+}
+
+enum class VisionMode(val id: String, val label: String, val swahiliLabel: String) {
+    GESTURE("gesture", "Gestures", "Ishara"),
+    SCENE("scene", "Objects & Scene", "Vitu & Mandhari"),
+    TEXT("text", "Read Text", "Soma Maandishi");
+
+    companion object {
+        fun fromId(id: String): VisionMode =
+            entries.firstOrNull { it.id == id } ?: GESTURE
+    }
+}
+
 enum class VoicePreset(val id: String, val label: String, val languageTag: String) {
     RYAN_UK("en-GB-RyanNeural", "Ryan (British Male)", "en-GB"),
     EMILY_IE("en-IE-EmilyNeural", "Emily (Irish Female)", "en-IE"),
     GUY_US("en-US-GuyNeural", "Guy (US Male)", "en-US"),
-    LIBBY_UK("en-GB-LibbyNeural", "Libby (British Female)", "en-GB");
+    LIBBY_UK("en-GB-LibbyNeural", "Libby (British Female)", "en-GB"),
+    SWAHILI_KE("sw-KE-RafikiNeural", "Kiswahili (Kenya)", "sw-KE"),
+    SWAHILI_TZ("sw-TZ-DaudiNeural", "Kiswahili (Tanzania)", "sw-TZ");
 
     companion object {
         fun fromId(id: String): VoicePreset =

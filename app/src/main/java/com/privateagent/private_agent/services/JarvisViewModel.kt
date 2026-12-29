@@ -1,12 +1,14 @@
 package com.privateagent.private_agent.services
 
 import android.app.Application
+import android.graphics.Bitmap
 import android.speech.SpeechRecognizer
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.privateagent.private_agent.data.model.AppMode
+import com.privateagent.private_agent.data.model.AssistantLanguage
 import com.privateagent.private_agent.data.model.CalendarItem
 import com.privateagent.private_agent.data.model.ChatMessage
 import com.privateagent.private_agent.data.model.ChatRole
@@ -27,6 +29,7 @@ import com.privateagent.private_agent.data.model.TaskHistoryEntry
 import com.privateagent.private_agent.data.model.TaskStatus
 import com.privateagent.private_agent.data.model.TaskStep
 import com.privateagent.private_agent.data.model.TodoItem
+import com.privateagent.private_agent.data.model.VisionMode
 import com.privateagent.private_agent.data.store.AppSettings
 import com.privateagent.private_agent.data.store.LocalDataRepositories
 import com.privateagent.private_agent.data.store.SettingsRepository
@@ -84,6 +87,8 @@ class JarvisViewModel(
     val sentryAlertCount = hardware.sentryAlertCount
     val isBackgroundServiceRunning = JarvisOverlayService.isRunning
     val isFloatingBubbleVisible = JarvisOverlayService.isOverlayVisible
+    val swahiliVoiceAvailable = hardware.swahiliVoiceAvailable
+    val activeSpeechEngine = hardware.activeSpeechEngine
     private val appContext = app.applicationContext
 
     private val _syncError = MutableStateFlow<String?>(null)
@@ -215,11 +220,21 @@ class JarvisViewModel(
     private val _statusBanner = MutableStateFlow<String?>(null)
     val statusBanner: StateFlow<String?> = _statusBanner.asStateFlow()
 
+    private val _cameraVisionResult = MutableStateFlow<String?>(null)
+    val cameraVisionResult: StateFlow<String?> = _cameraVisionResult.asStateFlow()
+
+    private val _cameraVisionLoading = MutableStateFlow(false)
+    val cameraVisionLoading: StateFlow<Boolean> = _cameraVisionLoading.asStateFlow()
+
+    private val _lastCameraGestureLabel = MutableStateFlow<String?>(null)
+    val lastCameraGestureLabel: StateFlow<String?> = _lastCameraGestureLabel.asStateFlow()
+
     private var activeJob: Job? = null
     private var alwaysOnRearmJob: Job? = null
     private var appInForeground = false
     private var wasSpeaking = false
     private var wasTaskRunning = false
+    private var lastSpokenReply = ""
 
     init {
         hardware.onSpeechFinal = { text ->
@@ -271,7 +286,22 @@ class JarvisViewModel(
         hardware.onChargingConnected = { telemetry ->
             _showChargingOverlay.value = true
             if (settings.value.proactiveVoiceEnabled) {
-                hardware.speak("Power link established at ${telemetry.batteryPercent} percent via ${telemetry.powerSource}.")
+                val isSw = settings.value.assistantLanguage == AssistantLanguage.SWAHILI ||
+                    settings.value.voicePreset.languageTag.startsWith("sw")
+                if (isSw) {
+                    val src = when (telemetry.powerSource) {
+                        "AC Fast Charge" -> "chaji ya haraka ya umeme"
+                        "USB" -> "kebo ya USB"
+                        "Wireless Coil" -> "chaji isiyo na waya"
+                        else -> "chaji"
+                    }
+                    hardware.speak(
+                        "Chaji imeunganishwa. Betri ipo asilimia ${telemetry.batteryPercent} kupitia $src.",
+                        languageHintSwahili = true
+                    )
+                } else {
+                    hardware.speak("Power link established at ${telemetry.batteryPercent} percent via ${telemetry.powerSource}.")
+                }
             }
         }
 
@@ -322,11 +352,33 @@ class JarvisViewModel(
         }
         viewModelScope.launch {
             settings
+                .map { it.assistantLanguage }
+                .distinctUntilChanged()
+                .collect { lang ->
+                    hardware.setAssistantLanguage(lang)
+                }
+        }
+        viewModelScope.launch {
+            settings
+                .map { it.neuralSwahiliVoice }
+                .distinctUntilChanged()
+                .collect { enabled ->
+                    hardware.setNeuralSwahiliVoice(enabled)
+                }
+        }
+        viewModelScope.launch {
+            settings
                 .map { Triple(it.voicePreset, it.speechRate, it.speechPitch) }
                 .distinctUntilChanged()
                 .collect { (preset, rate, pitch) ->
                     hardware.applyVoicePreset(preset, rate, pitch)
                 }
+        }
+        JarvisOverlayService.onSeeScreenRequested = {
+            analyzeCurrentScreen(popup = true, speakReply = true)
+        }
+        JarvisOverlayService.onSpeakPopupRequested = { txt ->
+            hardware.speak(txt)
         }
         viewModelScope.launch {
             settings
@@ -660,7 +712,11 @@ class JarvisViewModel(
         if (localReply != null) {
             appendMessage(ChatMessage(role = ChatRole.ASSISTANT, content = localReply))
             _jarvisCaption.value = localReply
-            if (speakReply) hardware.speak(localReply)
+            val isSwLocal = settings.value.assistantLanguage == AssistantLanguage.SWAHILI || looksLikeSwahili(localReply)
+            if (speakReply) {
+                lastSpokenReply = localReply
+                hardware.speak(localReply, languageHintSwahili = isSwLocal)
+            }
             saveHistory(input, settings.value.activeMode, TaskStatus.COMPLETED, listOf("User: $input", "Assistant: $localReply"))
             return
         }
@@ -685,38 +741,83 @@ class JarvisViewModel(
     }
 
     private fun handleLocalCommand(input: String): String? {
-        val low = input.lowercase()
+        val low = input.lowercase().trim()
+        val isSw = settings.value.assistantLanguage == AssistantLanguage.SWAHILI || looksLikeSwahili(input)
+        if (isSw) {
+            swahiliGreetingReply(input, settings.value.userName)?.let { return it }
+        }
         return when {
+            low == "nyamaza" || low == "tulia" || low == "acha kuongea" || low == "stop speaking" -> {
+                hardware.stopSpeaking()
+                if (isSw) "Sawa, nimenyamaza." else "Audio silenced."
+            }
+            low == "rudia" || low == "sema tena" || low == "repeat" -> {
+                if (lastSpokenReply.isNotBlank()) lastSpokenReply
+                else if (isSw) "Bado sijasema kitu cha kurudia." else "Nothing to repeat yet."
+            }
+            low.contains("saa ngapi") -> {
+                val cal = Calendar.getInstance()
+                val timeStr = formatSwahiliTime(cal.get(Calendar.HOUR_OF_DAY), cal.get(Calendar.MINUTE))
+                "Sasa ni $timeStr."
+            }
+            low.contains("tarehe") -> formatSwahiliDateNow()
             low.contains("code black") || low.contains("lockdown") -> {
-                triggerCodeBlack(); "Engaging Code Black lockdown."
+                triggerCodeBlack()
+                if (isSw) "Itifaki ya dharura Code Black imewashwa." else "Engaging Code Black lockdown."
             }
-            low.contains("flashlight on") || low.contains("torch on") -> {
-                hardware.toggleTorch(true); "Flashlight engaged."
+            low.contains("flashlight on") || low.contains("torch on") || low.contains("washa tochi") -> {
+                hardware.toggleTorch(true)
+                if (isSw) "Tochi imewashwa." else "Flashlight engaged."
             }
-            low.contains("flashlight off") || low.contains("torch off") -> {
-                hardware.toggleTorch(false); "Flashlight powered down."
+            low.contains("flashlight off") || low.contains("torch off") || low.contains("zima tochi") -> {
+                hardware.toggleTorch(false)
+                if (isSw) "Tochi imezimwa." else "Flashlight powered down."
             }
-            low.contains("diagnostic") || low.contains("system status") -> hardware.getDiagnosticsSummary()
+            low.contains("see screen") || low.contains("read screen") || low.contains("what is on my screen") ||
+                low.contains("soma skrini") || low.contains("angalia skrini") || low.contains("tazama skrini") ||
+                low.contains("nini kipo kwenye skrini") -> {
+                analyzeCurrentScreen(popup = true, speakReply = true)
+                if (isSw) "Ninaangalia skrini yako sasa." else "Scanning your screen now…"
+            }
+            low.contains("diagnostic") || low.contains("system status") || low.contains("hali ya simu") || low.contains("uchunguzi") ->
+                if (isSw) hardware.getDiagnosticsSummarySwahili() else hardware.getDiagnosticsSummary()
             low.contains("screen time") || low.contains("most used apps") -> hardware.getTopUsedAppsSummary()
-            low.startsWith("add todo ") || low.startsWith("add task ") -> {
+            low.startsWith("add todo ") || low.startsWith("add task ") || low.startsWith("ongeza kazi ") -> {
                 val title = input.substringAfter(" ").substringAfter(" ").trim()
-                if (title.isNotBlank()) { addTodo(title); "Added task: \"$title\"." } else null
+                if (title.isNotBlank()) {
+                    addTodo(title)
+                    if (isSw) "Nimeongeza kazi: $title." else "Added task: \"$title\"."
+                } else null
             }
-            low.startsWith("remember ") -> {
+            low.startsWith("remember ") || low.startsWith("kumbuka ") -> {
                 val fact = input.substringAfter(" ").trim()
-                addMemoryFact(fact); "Committed to cloud memory: \"$fact\"."
+                addMemoryFact(fact)
+                if (isSw) "Nimehifadhi kwenye kumbukumbu: $fact." else "Committed to cloud memory: \"$fact\"."
             }
-            low.startsWith("open ") && settings.value.activeMode != AppMode.CHAT -> {
-                val appName = input.removePrefix("open ").removePrefix("Open ").trim()
-                if (hardware.launchAppByName(appName)) "Launching $appName." else null
+            (low.startsWith("open ") || low.startsWith("fungua ")) && settings.value.activeMode != AppMode.CHAT -> {
+                val appName = input.substringAfter(" ").trim()
+                if (hardware.launchAppByName(appName)) {
+                    if (isSw) "Ninafungua $appName." else "Launching $appName."
+                } else null
             }
-            low.contains("volume ") && DIGIT_REGEX.containsMatchIn(low) -> {
+            (low.contains("volume ") || low.contains("sauti ")) && DIGIT_REGEX.containsMatchIn(low) -> {
                 val pct = DIGIT_REGEX.find(low)?.value?.toIntOrNull() ?: return null
-                "Media volume calibrated to ${hardware.setMediaVolumePercent(pct)}%."
+                val calibrated = hardware.setMediaVolumePercent(pct)
+                if (isSw) "Sauti imewekwa asilimia $calibrated." else "Media volume calibrated to $calibrated%."
             }
-            low.contains("charging") || low.contains("battery") -> {
+            low.contains("charging") || low.contains("battery") || low.contains("betri") || low.contains("chaji") -> {
                 val b = hardware.readBatteryTelemetry()
-                "Battery is at ${b.batteryPercent}% (${b.powerSource}, ${"%.1f".format(b.temperatureC)}°C, ${b.health})."
+                if (isSw) {
+                    val src = when (b.powerSource) {
+                        "AC Fast Charge" -> "chaji ya haraka"
+                        "USB" -> "kebo ya USB"
+                        "Wireless Coil" -> "chaji isiyo na waya"
+                        else -> "betri"
+                    }
+                    "Betri ipo asilimia ${b.batteryPercent} kupitia $src, na joto ni nyuzi ${"%.1f".format(b.temperatureC)}."
+                } else {
+                    "Battery is at ${b.batteryPercent}% (${b.powerSource}, ${"%.1f".format(b.temperatureC)}°C, ${b.health})."
+                }
             }
             else -> null
         }
@@ -729,13 +830,16 @@ class JarvisViewModel(
         appendMessage(ChatMessage(role = ChatRole.ASSISTANT, content = "", isStreaming = true))
 
         val isVoiceMode = settings.value.activeMode == AppMode.JARVIS
-        val sysPrompt = buildContextualSystemPrompt(compact = isVoiceMode)
+        val wantSwahili = settings.value.assistantLanguage == AssistantLanguage.SWAHILI ||
+            (settings.value.assistantLanguage == AssistantLanguage.AUTO && looksLikeSwahili(input))
+        val sysPrompt = buildContextualSystemPrompt(compact = isVoiceMode, userText = input)
         val useFirebaseAi = settings.value.providerId == "firebase_ai"
 
         var lastUiUpdateMs = 0L
         var spokenUpTo = 0
         var startedSpeaking = false
 
+        val streamTtsPerSentence = speakReply && !(wantSwahili && settings.value.neuralSwahiliVoice)
         val onToken: (String) -> Unit = { partial ->
             val now = android.os.SystemClock.uptimeMillis()
             if (now - lastUiUpdateMs >= STREAM_UI_THROTTLE_MS) {
@@ -743,7 +847,7 @@ class JarvisViewModel(
                 updateLastAssistantMessage(partial, streaming = true)
                 _jarvisCaption.value = partial.take(180)
             }
-            if (speakReply) {
+            if (streamTtsPerSentence) {
                 val tail = partial.substring(spokenUpTo)
                 val match = SENTENCE_BOUNDARY_REGEX.findAll(tail).lastOrNull()
                 if (match != null) {
@@ -751,7 +855,11 @@ class JarvisViewModel(
                     if (endOffset >= 6) {
                         val sentence = tail.substring(0, endOffset).trim()
                         if (sentence.isNotEmpty()) {
-                            hardware.speakQueued(sentence, flushFirst = !startedSpeaking)
+                            hardware.speakQueued(
+                                sentence,
+                                flushFirst = !startedSpeaking,
+                                languageHintSwahili = wantSwahili
+                            )
                             startedSpeaking = true
                         }
                         spokenUpTo += endOffset
@@ -760,11 +868,12 @@ class JarvisViewModel(
             }
         }
 
+        // Route Swahili turns to gemini-4-hydrogen (fastMode = false) for markedly cleaner Kiswahili Sanifu grammar
         val result = if (useFirebaseAi) {
             firebaseAi.chatStream(
                 messages = _messages.value.dropLast(1),
                 systemPrompt = sysPrompt,
-                fastMode = isVoiceMode,
+                fastMode = isVoiceMode && !wantSwahili,
                 onStreamToken = onToken
             )
         } else {
@@ -781,13 +890,19 @@ class JarvisViewModel(
             updateLastAssistantMessage(finalReply, streaming = false)
             _jarvisCaption.value = finalReply.take(220)
             if (speakReply) {
-                if (spokenUpTo < finalReply.length) {
+                lastSpokenReply = finalReply
+                if (streamTtsPerSentence && spokenUpTo > 0 && spokenUpTo < finalReply.length) {
                     val remainder = finalReply.substring(spokenUpTo).trim()
                     if (remainder.isNotEmpty()) {
-                        hardware.speakQueued(remainder, flushFirst = !startedSpeaking)
+                        hardware.speakQueued(
+                            remainder,
+                            flushFirst = !startedSpeaking,
+                            languageHintSwahili = wantSwahili
+                        )
                     }
                 } else if (!startedSpeaking) {
-                    hardware.speak(finalReply)
+                    // For neural Swahili TTS, synthesize the full reply in one pass for smooth, cohesive intonation
+                    hardware.speak(finalReply, languageHintSwahili = wantSwahili)
                 }
             }
             saveHistory(input, settings.value.activeMode, TaskStatus.COMPLETED, listOf("User: $input", "Assistant: $finalReply"))
@@ -994,15 +1109,20 @@ class JarvisViewModel(
     fun translateText(text: String, fromLang: String, toLang: String) {
         if (text.isBlank()) return
         viewModelScope.launch {
-            val sys = "Translate accurately from $fromLang to $toLang. Return only the translated sentence."
+            val isSwTarget = toLang.contains("swahili", ignoreCase = true)
+            val sys = if (isSwTarget) {
+                "Translate accurately into warm, natural, spoken standard East African Swahili (Kiswahili Sanifu). Avoid literal word-for-word phrasing and abbreviations. Return only the spoken Swahili translation."
+            } else {
+                "Translate accurately from $fromLang to $toLang. Return only the translated sentence."
+            }
             val res = if (settings.value.providerId == "firebase_ai") {
-                firebaseAi.simplePrompt(sys, text, fastMode = true, maxOutputTokens = 1024)
+                firebaseAi.simplePrompt(sys, text, fastMode = !isSwTarget, maxOutputTokens = 1024)
             } else aiClient.simplePrompt(settings.value, sys, text)
             val translated = res.getOrElse { "Translation error: ${it.localizedMessage}" }
             _polyglotMessages.value = listOf(
                 PolyglotMessage(original = text, translated = translated, fromLang = fromLang, toLang = toLang)
             ) + _polyglotMessages.value
-            hardware.speak(translated)
+            hardware.speak(translated, languageHintSwahili = isSwTarget)
         }
     }
 
@@ -1049,12 +1169,19 @@ class JarvisViewModel(
         }
     }
 
-    private fun buildContextualSystemPrompt(compact: Boolean = false): String {
+    private fun buildContextualSystemPrompt(compact: Boolean = false, userText: String = ""): String {
         val s = settings.value
         val memLimit = if (compact) 5 else 10
         val memSummary = memories.value.take(memLimit).joinToString("; ") { it.fact }
+        val forceSwahili = s.assistantLanguage == AssistantLanguage.SWAHILI ||
+            (s.assistantLanguage == AssistantLanguage.AUTO && looksLikeSwahili(userText))
         return buildString {
             appendLine(s.systemPrompt)
+            when {
+                forceSwahili -> appendLine(SWAHILI_FLUENCY_INSTRUCTIONS.trim())
+                s.assistantLanguage == AssistantLanguage.AUTO -> appendLine(AUTO_LANGUAGE_INSTRUCTIONS.trim())
+                else -> appendLine("Respond in clear, crisp English.")
+            }
             appendLine("Persona: ${s.personalityArchetype.label} (${s.personalityArchetype.tagline}). Address user as ${s.userName}.")
             appendLine("Formality: ${(s.formalityLevel * 100).toInt()}%, Humor: ${(s.humorLevel * 100).toInt()}%.")
             if (compact) appendLine("Respond immediately in 1–3 crisp spoken sentences unless asked for detail.")
@@ -1064,13 +1191,174 @@ class JarvisViewModel(
         }.trim()
     }
 
+    fun analyzeCameraFrame(
+        bitmap: Bitmap,
+        mode: VisionMode,
+        customQuestion: String = "",
+        popUpOnScreen: Boolean = false,
+        speakReply: Boolean = true
+    ) {
+        if (_cameraVisionLoading.value) return
+        _cameraVisionLoading.value = true
+        val wantSw = settings.value.assistantLanguage == AssistantLanguage.SWAHILI ||
+            (settings.value.assistantLanguage == AssistantLanguage.AUTO && looksLikeSwahili(customQuestion))
+
+        viewModelScope.launch {
+            val langNote = if (wantSw) {
+                "Answer ONLY in clear, natural standard East African Swahili (Kiswahili Sanifu), short enough to read aloud cleanly."
+            } else {
+                "Answer clearly and concisely in 1–3 crisp sentences suitable for reading aloud."
+            }
+            val modePrompt = when (mode) {
+                VisionMode.GESTURE -> """
+                    Inspect the camera image carefully for any hand gesture, pose, or face expression.
+                    Start your answer with one short tag if a clear hand gesture is visible:
+                    [GESTURE:OPEN_PALM], [GESTURE:PEACE], [GESTURE:THUMBS_UP], [GESTURE:WAVE], [GESTURE:FIST], or [GESTURE:NONE].
+                    Then briefly describe the gesture and any notable object/person in view.
+                    ${if (customQuestion.isNotBlank()) "User question: $customQuestion" else ""}
+                    $langNote
+                """.trimIndent()
+                VisionMode.SCENE -> """
+                    Describe the main objects, scene, or items visible in this camera image clearly and practically.
+                    ${if (customQuestion.isNotBlank()) "User question: $customQuestion" else ""}
+                    $langNote
+                """.trimIndent()
+                VisionMode.TEXT -> """
+                    Read and summarize all readable text, signs, numbers, or equations visible in this camera image.
+                    ${if (customQuestion.isNotBlank()) "User question: $customQuestion" else ""}
+                    $langNote
+                """.trimIndent()
+            }
+
+            val result = firebaseAi.analyzeVision(
+                bitmap = bitmap,
+                userPrompt = modePrompt,
+                systemPrompt = if (wantSw) SWAHILI_FLUENCY_INSTRUCTIONS.trim() else AUTO_LANGUAGE_INSTRUCTIONS.trim(),
+                maxOutputTokens = 512
+            )
+
+            _cameraVisionLoading.value = false
+            result.onSuccess { raw ->
+                val tag = Regex("\\[GESTURE:([A-Z_]+)]").find(raw)?.groupValues?.getOrNull(1)
+                val cleanText = raw.replace(Regex("\\[GESTURE:[A-Z_]+]\\s*"), "").trim()
+                val label = when (tag) {
+                    "OPEN_PALM" -> if (wantSw) "Mkono Wazi" else "Open Palm"
+                    "PEACE" -> if (wantSw) "Alama ya Amani (V)" else "Peace Sign"
+                    "THUMBS_UP" -> if (wantSw) "Kidole Juu" else "Thumbs Up"
+                    "WAVE" -> if (wantSw) "Kupunga Mkono" else "Wave"
+                    "FIST" -> if (wantSw) "Ngumi" else "Fist"
+                    else -> null
+                }
+                _lastCameraGestureLabel.value = label
+                _cameraVisionResult.value = cleanText
+                _jarvisCaption.value = cleanText.take(200)
+
+                if (settings.value.cameraGestureActions && mode == VisionMode.GESTURE) {
+                    when (tag) {
+                        "OPEN_PALM" -> hardware.stopSpeaking()
+                        "PEACE" -> hardware.toggleTorch()
+                        "WAVE" -> hardware.hapticTick()
+                        else -> Unit
+                    }
+                }
+
+                if (popUpOnScreen) {
+                    val title = if (wantSw) "KAMERA YA JARVIS" else "CAMERA VISION"
+                    showVisionPopup(title, cleanText)
+                }
+                if (speakReply && tag != "OPEN_PALM") {
+                    hardware.speak(cleanText, languageHintSwahili = wantSw)
+                }
+            }.onFailure { err ->
+                val msg = err.localizedMessage ?: "Camera analysis failed."
+                _cameraVisionResult.value = msg
+                setStatusBanner(msg)
+            }
+        }
+    }
+
+    fun analyzeCurrentScreen(
+        customQuestion: String = "",
+        popup: Boolean = true,
+        speakReply: Boolean = true
+    ) {
+        val wantSw = settings.value.assistantLanguage == AssistantLanguage.SWAHILI ||
+            (settings.value.assistantLanguage == AssistantLanguage.AUTO && looksLikeSwahili(customQuestion))
+        val a11y = AgentAccessibilityService.instance()
+        if (a11y == null) {
+            val msg = if (wantSw) {
+                "Washa Accessibility Service katika Settings → Permissions ili JARVIS aweze kuona na kusoma skrini."
+            } else {
+                "Enable Accessibility Service in Settings → Permissions so JARVIS can see and read your screen."
+            }
+            setStatusBanner(msg)
+            if (popup) showVisionPopup(if (wantSw) "SKRINI YA JARVIS" else "SCREEN VISION", msg)
+            return
+        }
+
+        viewModelScope.launch {
+            val screenText = a11y.dumpScreenSummary(maxNodes = 90)
+            val screenshot = a11y.captureScreenBitmap(maxDim = 1024)
+            val prompt = buildString {
+                appendLine(
+                    if (screenshot != null) {
+                        "Look closely at this phone screenshot and the accessibility hierarchy below. Explain clearly what is currently on the screen, key buttons/messages/info, and any helpful next step."
+                    } else {
+                        "Read this active Android screen hierarchy and explain clearly what is on the screen, key messages/buttons, and any helpful next step."
+                    }
+                )
+                if (customQuestion.isNotBlank()) appendLine("User question: $customQuestion")
+                appendLine("Screen hierarchy:\n$screenText")
+                appendLine(
+                    if (wantSw) {
+                        "Answer strictly in clear, natural standard East African Swahili (Kiswahili Sanifu), 2–4 concise sentences ready to read aloud."
+                    } else {
+                        "Answer clearly in 2–4 concise sentences ready to pop up and read aloud."
+                    }
+                )
+            }
+
+            val result = firebaseAi.analyzeVision(
+                bitmap = screenshot,
+                userPrompt = prompt,
+                systemPrompt = if (wantSw) SWAHILI_FLUENCY_INSTRUCTIONS.trim() else AUTO_LANGUAGE_INSTRUCTIONS.trim(),
+                maxOutputTokens = 768
+            )
+
+            result.onSuccess { reply ->
+                val title = if (wantSw) "SKRINI YA JARVIS" else "SCREEN VISION"
+                _jarvisCaption.value = reply.take(220)
+                appendMessage(ChatMessage(role = ChatRole.ASSISTANT, content = "[$title]\n$reply"))
+                if (popup) {
+                    showVisionPopup(title, reply)
+                }
+                if (speakReply) {
+                    hardware.speak(reply, languageHintSwahili = wantSw)
+                }
+            }.onFailure { err ->
+                val msg = err.localizedMessage ?: "Could not analyze screen."
+                setStatusBanner(msg)
+                if (popup) showVisionPopup("SCREEN VISION", msg)
+            }
+        }
+    }
+
+    fun showVisionPopup(title: String, body: String) {
+        if (hardware.canDrawOverlays()) {
+            settingsRepo.update { it.copy(floatingCopilotEnabled = true) }
+            JarvisOverlayService.showInsightPopup(appContext, title, body)
+        } else {
+            setStatusBanner("Enable Display Over Other Apps to pop insights on screen.\n$body")
+        }
+    }
+
     private fun detectEmotion(text: String): DetectedEmotion {
         val low = text.lowercase()
         return when {
-            listOf("stressed", "urgent", "panic", "overwhelmed", "deadline").any { it in low } -> DetectedEmotion.STRESSED
-            listOf("tired", "sleepy", "exhausted", "late").any { it in low } -> DetectedEmotion.TIRED
-            listOf("awesome", "great", "thanks", "happy", "amazing").any { it in low } -> DetectedEmotion.HAPPY
-            low.contains("?") || low.startsWith("why ") || low.startsWith("how ") -> DetectedEmotion.CURIOUS
+            listOf("stressed", "urgent", "panic", "overwhelmed", "deadline", "haraka", "msongo", "shida").any { it in low } -> DetectedEmotion.STRESSED
+            listOf("tired", "sleepy", "exhausted", "late", "nimechoka", "usingizi", "choka").any { it in low } -> DetectedEmotion.TIRED
+            listOf("awesome", "great", "thanks", "happy", "amazing", "asante", "ahsante", "safi", "poa", "vizuri", "nzuri").any { it in low } -> DetectedEmotion.HAPPY
+            low.contains("?") || low.startsWith("why ") || low.startsWith("how ") || low.startsWith("kwa nini") || low.startsWith("vipi") -> DetectedEmotion.CURIOUS
             else -> DetectedEmotion.NEUTRAL
         }
     }
@@ -1122,6 +1410,8 @@ class JarvisViewModel(
     fun prepareSignOut() {
         alwaysOnRearmJob?.cancel()
         activeJob?.cancel()
+        JarvisOverlayService.onSeeScreenRequested = null
+        JarvisOverlayService.onSpeakPopupRequested = null
         hardware.stopListening()
         hardware.stopSpeaking()
         JarvisOverlayService.stop(appContext)
@@ -1129,6 +1419,8 @@ class JarvisViewModel(
 
     override fun onCleared() {
         alwaysOnRearmJob?.cancel()
+        JarvisOverlayService.onSeeScreenRequested = null
+        JarvisOverlayService.onSpeakPopupRequested = null
         hardware.release()
         super.onCleared()
     }

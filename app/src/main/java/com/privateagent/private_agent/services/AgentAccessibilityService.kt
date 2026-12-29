@@ -2,17 +2,23 @@ package com.privateagent.private_agent.services
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
+import android.graphics.Bitmap
 import android.graphics.Path
 import android.graphics.Rect
+import android.os.Build
 import android.os.Bundle
+import android.view.Display
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import androidx.core.graphics.scale
 import com.privateagent.private_agent.data.model.ScreenNode
 import com.privateagent.private_agent.data.model.TaskStep
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.suspendCancellableCoroutine
 import java.lang.ref.WeakReference
+import kotlin.coroutines.resume
 
 class AgentAccessibilityService : AccessibilityService() {
 
@@ -111,6 +117,53 @@ class AgentAccessibilityService : AccessibilityService() {
             sb.append("[$idx] \"${n.label.take(48)}\" ($flags) @(${n.centerX},${n.centerY})\n")
         }
         return sb.toString()
+    }
+
+    suspend fun captureScreenBitmap(maxDim: Int = 1024): Bitmap? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
+        return suspendCancellableCoroutine { cont ->
+            runCatching {
+                takeScreenshot(
+                    Display.DEFAULT_DISPLAY,
+                    mainExecutor,
+                    object : TakeScreenshotCallback {
+                        override fun onSuccess(screenshot: ScreenshotResult) {
+                            val bmp = runCatching {
+                                val hwBuffer = screenshot.hardwareBuffer
+                                try {
+                                    val wrapped = Bitmap.wrapHardwareBuffer(hwBuffer, screenshot.colorSpace)
+                                    val soft = wrapped?.copy(Bitmap.Config.ARGB_8888, false)
+                                    wrapped?.recycle()
+                                    soft?.let { scaleDown(it, maxDim) }
+                                } finally {
+                                    hwBuffer.close()
+                                }
+                            }.getOrNull()
+                            if (cont.isActive) cont.resume(bmp)
+                        }
+
+                        override fun onFailure(errorCode: Int) {
+                            if (cont.isActive) cont.resume(null)
+                        }
+                    }
+                )
+            }.onFailure {
+                if (cont.isActive) cont.resume(null)
+            }
+        }
+    }
+
+    private fun scaleDown(src: Bitmap, maxDim: Int): Bitmap {
+        val w = src.width
+        val h = src.height
+        if (w <= maxDim && h <= maxDim) return src
+        val ratio = maxDim.toFloat() / maxOf(w, h).coerceAtLeast(1)
+        val out = src.scale(
+            (w * ratio).toInt().coerceAtLeast(1),
+            (h * ratio).toInt().coerceAtLeast(1)
+        )
+        if (out !== src) src.recycle()
+        return out
     }
 
     fun clickAt(x: Float, y: Float): Boolean {

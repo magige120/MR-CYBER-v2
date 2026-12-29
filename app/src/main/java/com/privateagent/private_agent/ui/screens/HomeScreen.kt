@@ -36,6 +36,7 @@ import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.AddComment
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.CallSplit
+import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.CheckCircleOutline
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Menu
@@ -43,6 +44,7 @@ import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Notes
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.Psychology
+import androidx.compose.material.icons.rounded.ScreenshotMonitor
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.DrawerValue
@@ -81,9 +83,11 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.privateagent.private_agent.R
 import com.privateagent.private_agent.data.model.AppMode
+import com.privateagent.private_agent.data.model.AssistantLanguage
 import com.privateagent.private_agent.data.model.ChatMessage
 import com.privateagent.private_agent.data.model.DetectedEmotion
 import com.privateagent.private_agent.data.model.JarvisVisualState
@@ -91,6 +95,7 @@ import com.privateagent.private_agent.data.model.ProactiveSuggestion
 import com.privateagent.private_agent.data.model.TaskHistoryEntry
 import com.privateagent.private_agent.data.store.AppSettings
 import com.privateagent.private_agent.ui.components.ChatBubble
+import com.privateagent.private_agent.ui.components.CyberBrandWordmark
 import com.privateagent.private_agent.ui.components.GlassCard
 import com.privateagent.private_agent.ui.components.GlassPill
 import com.privateagent.private_agent.ui.components.JarvisHudComposable
@@ -129,6 +134,8 @@ fun HomeScreen(
     onOpenNotes: () -> Unit,
     onOpenBrainDump: () -> Unit,
     onOpenMultiTask: () -> Unit,
+    onOpenCameraVision: () -> Unit,
+    onAnalyzeScreenPopup: () -> Unit,
     onToggleAlwaysOn: () -> Unit,
     floatingActive: Boolean,
     onToggleFloating: () -> Unit,
@@ -232,6 +239,18 @@ fun HomeScreen(
                         icon = { Icon(Icons.Rounded.CallSplit, null) },
                         onClick = { scope.launch { drawerState.close() }; onOpenMultiTask() }
                     )
+                    NavigationDrawerItem(
+                        label = { Text("Camera Vision (Gestures)") },
+                        selected = false,
+                        icon = { Icon(Icons.Rounded.CameraAlt, null) },
+                        onClick = { scope.launch { drawerState.close() }; onOpenCameraVision() }
+                    )
+                    NavigationDrawerItem(
+                        label = { Text("See Screen (Pop-Up)") },
+                        selected = false,
+                        icon = { Icon(Icons.Rounded.ScreenshotMonitor, null) },
+                        onClick = { scope.launch { drawerState.close() }; onAnalyzeScreenPopup() }
+                    )
                     if (history.isNotEmpty()) {
                         HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
                         Text("RECENT SESSIONS", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 12.dp, bottom = 4.dp))
@@ -264,7 +283,12 @@ fun HomeScreen(
                 TopAppBar(
                     title = {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("JARVIS", fontWeight = FontWeight.Bold)
+                            CyberBrandWordmark(
+                                primaryText = "JARVIS",
+                                versionText = "V1",
+                                fontSize = 18.sp,
+                                showArcs = false
+                            )
                             Spacer(Modifier.width(8.dp))
                             ServiceStatusDot(active = isAccessibilityConnected)
                         }
@@ -278,6 +302,16 @@ fun HomeScreen(
                         }
                     },
                     actions = {
+                        IconButton(
+                            onClick = onOpenCameraVision,
+                            modifier = Modifier.testTag("open_camera_vision_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.CameraAlt,
+                                contentDescription = "Open Camera Vision Plugin",
+                                tint = JarvisColors.ArcCyan
+                            )
+                        }
                         IconButton(
                             onClick = onToggleFloating,
                             modifier = Modifier.testTag("toggle_floating_popup_button")
@@ -409,12 +443,21 @@ fun HomeScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             Spacer(Modifier.height(18.dp))
-                            val chips = listOf(
-                                "Run diagnostics",
-                                "Good morning",
-                                "Add task review quarterly report",
-                                "Check battery"
-                            )
+                            val chips = if (settings.assistantLanguage == AssistantLanguage.SWAHILI) {
+                                listOf(
+                                    "Habari JARVIS",
+                                    "Soma skrini",
+                                    "Angalia betri",
+                                    "Washa tochi"
+                                )
+                            } else {
+                                listOf(
+                                    "Run diagnostics",
+                                    "See screen",
+                                    "Habari JARVIS",
+                                    "Check battery"
+                                )
+                            }
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 chips.chunked(2).forEach { row ->
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

@@ -138,9 +138,9 @@ fun PolyglotDiplomatDialog(
     onDismiss: () -> Unit
 ) {
     var input by remember { mutableStateOf("") }
-    var fromLang by remember { mutableStateOf("English") }
-    var toLang by remember { mutableStateOf("Spanish") }
-    val langs = listOf("English", "Spanish", "French", "German", "Japanese", "Arabic")
+    var fromLang by remember { mutableStateOf("Auto") }
+    var toLang by remember { mutableStateOf("Kiswahili") }
+    val langs = listOf("Kiswahili", "English", "Spanish", "French", "German", "Japanese", "Arabic", "Chinese")
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -148,14 +148,13 @@ fun PolyglotDiplomatDialog(
         text = {
             Column(modifier = Modifier.heightIn(max = 380.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Target Language", style = MaterialTheme.typography.labelLarge)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    langs.take(3).forEach { l ->
-                        GlassPill(l, selected = toLang == l, onClick = { toLang = l }, modifier = Modifier.weight(1f))
-                    }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    langs.drop(3).forEach { l ->
-                        GlassPill(l, selected = toLang == l, onClick = { toLang = l }, modifier = Modifier.weight(1f))
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    langs.chunked(2).forEach { row ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            row.forEach { l ->
+                                GlassPill(l, selected = toLang == l, onClick = { toLang = l }, modifier = Modifier.weight(1f))
+                            }
+                        }
                     }
                 }
                 OutlinedTextField(
